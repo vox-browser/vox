@@ -21,3 +21,13 @@ fn chromium_discarded_transform_subpixel_offset(matrix css.FloatMatrix4x4, x f64
 	dy := if discard_y { math.round(y * scale) / scale - y } else { 0.0 }
 	return dx, dy
 }
+
+// A translation preserves the paint offset's fractional part. An eligible
+// hint that can change the axes resets it even at the identity transform.
+fn chromium_transform_hint_resets_paint_origin(node &Node) bool {
+	hint := node.computed_values().will_change()
+	return (hint.has_property(.transform) || hint.has_property(.scale)
+		|| hint.has_property(.rotate) || hint.has_property(.perspective)
+		|| hint.has_property(.transform_style)) && node.is_transformable()
+		&& chromium_will_change_transform_needs_surface(node)
+}

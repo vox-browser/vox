@@ -39,3 +39,58 @@ fn test_chromium_svg_root_snaps_before_its_fractional_padding() {
 	assert commands.len == 1
 	assert commands[0].svg().path_transform == [f64(1), 0, 0, 1, 4.25, 7.25]!
 }
+
+fn test_chromium_svg_root_and_clip_share_the_ancestor_paint_origin() {
+	for style, snapped in {
+		'will-change:transform':          true
+		'will-change:scale':              true
+		'will-change:rotate':             true
+		'will-change:perspective':        true
+		'will-change:transform-style':    true
+		'contain:paint':                  true
+		'will-change:translate':          false
+		'will-change:opacity':            false
+		'will-change:transform,contents': false
+		'transform:translateZ(0)':        false
+		'contain:layout':                 false
+	} {
+		mut document := html.parse_document('<!doctype html><style>
+			body{margin:0}section{position:absolute;left:20.5px;top:10.25px;width:80px;height:60px;${style}}
+			svg{position:absolute;left:7.59375px;top:7.25px;width:24px;height:24px;overflow:hidden}
+			</style><section><div><svg id="icon"><path d="M0 0H24V24H0Z"/></svg></div></section>')
+		defer { document.finalize() }
+		document.set_font_rendering_policy(.chromium)
+		_ = layout_document_typed_in_viewport(document, 150, 100)
+		commands := display_list_commands(document.record_display_list() or { panic('paint') })
+		paths := commands.filter(it.kind == 'draw_svg_path')
+		assert paths.len == 1
+		x := if snapped { 29.0 } else { 28.0 }
+		y := if snapped { 17.0 } else { 18.0 }
+		assert paths[0].svg().path_transform == [f64(1), 0, 0, 1, x, y]!, style
+		assert paths[0].has_clip
+		assert [paths[0].clip_x, paths[0].clip_y, paths[0].clip_width, paths[0].clip_height] == [
+			x, y, 24, 24], style
+		icon := document.get_element_by_id('icon') or { panic('missing SVG') }
+		rect := icon.get_bounding_client_rect()
+		assert rect.x == 28.09375 && rect.y == 17.5
+	}
+}
+
+fn test_chromium_svg_nested_clip_inherits_each_ancestor_offset_once() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}section{position:absolute;left:10.625px;top:20.625px;will-change:transform}
+		div{margin-left:2.625px;contain:paint;width:80px;height:60px}
+		#outer{display:block;margin-left:3.25px}
+		</style><section><div><svg id="outer" width="48" height="48">
+		<svg x="0.25" y="0.75" width="20" height="20"><path d="M0 0H20V20H0Z"/></svg>
+		</svg></div></section>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 150, 100)
+	commands := display_list_commands(document.record_display_list() or { panic('paint') })
+	paths := commands.filter(it.kind == 'draw_svg_path')
+	assert paths.len == 1
+	assert paths[0].svg().path_transform == [f64(1), 0, 0, 1, 17.25, 21.75]!
+	assert paths[0].has_clip
+	assert [paths[0].clip_x, paths[0].clip_y] == [17.25, 21.75]
+}

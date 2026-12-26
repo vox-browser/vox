@@ -17,10 +17,14 @@ fn chromium_contained_image_paint_adjustment(node &Node, state &LayoutState) pai
 // A fragment's overflow clip shares its own snapped origin; image content uses
 // the fragment established by its ancestors.
 fn chromium_contained_fragment_adjustment(node &Node, state &LayoutState) painting.Point {
+	return chromium_fragment_origin_adjustment(node, state, false)
+}
+
+fn chromium_fragment_origin_adjustment(node &Node, state &LayoutState, include_transform_hints bool) painting.Point {
 	if node.document().font_rendering_policy() != .chromium { return painting.Point{} }
 	mut origins := []painting.Point{}
 	if retain_containment_map {
-		if !collect_contained_origins_with_map(node, state, mut origins) { return painting.Point{} }
+		if !collect_fragment_origins_with_map(node, state, include_transform_hints, mut origins) { return painting.Point{} }
 	} else {
 		// As in paint_cumulative_offset, Brent's cycle check needs only a
 		// checkpoint and a doubling window. Any cycle discards all origins.
@@ -29,7 +33,7 @@ fn chromium_contained_fragment_adjustment(node &Node, state &LayoutState) painti
 		mut window := u64(1)
 		mut distance := u64(0)
 		for {
-			append_contained_origin(parent, state, mut origins)
+			append_fragment_origin(parent, state, include_transform_hints, mut origins)
 			parent = parent.parent() or { break }
 			if voidptr(parent) == voidptr(checkpoint) { return painting.Point{} }
 			distance++
@@ -54,23 +58,28 @@ fn chromium_contained_fragment_adjustment(node &Node, state &LayoutState) painti
 	return adjustment
 }
 
-fn collect_contained_origins_with_map(node &Node, state &LayoutState, mut origins []painting.Point) bool {
+fn collect_fragment_origins_with_map(node &Node, state &LayoutState, include_transform_hints bool,
+	mut origins []painting.Point) bool {
 	mut seen := map[u64]bool{}
 	mut parent := unsafe { node }
 	for {
 		key := u64(voidptr(parent))
 		if key in seen { return false }
 		seen[key] = true
-		append_contained_origin(parent, state, mut origins)
+		append_fragment_origin(parent, state, include_transform_hints, mut origins)
 		parent = parent.parent() or { break }
 	}
 	return true
 }
 
 @[inline]
-fn append_contained_origin(parent &Node, state &LayoutState, mut origins []painting.Point) {
+fn append_fragment_origin(parent &Node, state &LayoutState, include_transform_hints bool,
+	mut origins []painting.Point) {
 	styled := parent.as_node_with_style() or { return }
-	if !parent.has_paint_containment() { return }
+	if !parent.has_paint_containment()
+		&& !(include_transform_hints && chromium_transform_hint_resets_paint_origin(parent)) {
+		return
+	}
 	used := state.try_get(styled) or { return }
 	position := paint_cumulative_offset(parent, state, used)
 	origins << painting.Point{

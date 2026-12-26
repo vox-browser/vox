@@ -4758,7 +4758,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 				if outermost {
 					// The outer SVG's CSS clip snaps its original border edges.
 					// Its user-space paint origin has already been snapped separately.
-					clip_position = position
+					clip_position = svg_root_fragment_position(node, state, position)
 				}
 			}
 			overflow_clip = CompatibilityOverflowClip{
@@ -4766,8 +4766,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 				rect: LayoutRect{clip_position.x().to_double(), clip_position.y().to_double(), paint_width, paint_height}
 			}
 		}
-	}
-	if clip := overflow_clip {
+	} else if clip := overflow_clip {
 		adjustment := chromium_contained_fragment_adjustment(node, state)
 		if adjustment.x != 0 || adjustment.y != 0 {
 			overflow_clip = CompatibilityOverflowClip{

@@ -12,15 +12,9 @@ fn chromium_text_paint_offset(box &BlockBox, inherited painting.Point) painting.
 		return inherited
 	}
 	node := unsafe { &Node(box.layout_handle) }
-	if !node.has_style() { return inherited }
-	if !node.has_paint_containment() {
-		hint := node.computed_values().will_change()
-		if !(hint.has_property(.transform) || hint.has_property(.scale)
-			|| hint.has_property(.rotate) || hint.has_property(.perspective)
-			|| hint.has_property(.transform_style)) || !node.is_transformable()
-			|| !chromium_will_change_transform_needs_surface(node) {
-			return inherited
-		}
+	if !node.has_style() || (!node.has_paint_containment()
+		&& !chromium_transform_hint_resets_paint_origin(node)) {
+		return inherited
 	}
 	rect := box.border_box()
 	scale := chromium_paint_pixel_scale(box.layout_handle)

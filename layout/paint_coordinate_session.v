@@ -2,6 +2,7 @@ module layout
 
 import css
 import os
+import painting
 import platform
 
 const retain_svg_ancestor_walks = os.getenv('VOX_RETAIN_SVG_ANCESTOR_WALKS') == '1'
@@ -33,6 +34,9 @@ mut:
 struct PaintCoordinateSession {
 mut:
 	entries []PaintCoordinateEntry
+	// Sequential paths and clips share the outer SVG's ancestor walk.
+	svg_origin_parent voidptr = unsafe { nil }
+	svg_origin_adjustment painting.Point
 	svg_walk_hits int
 	empty_containers int
 	lines_without_pieces int
