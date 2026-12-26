@@ -726,6 +726,8 @@ fn resolve_flexible_lengths(mut state LayoutState, line FlexLine, container_main
 		return container_main_size.minus(occupied)
 	}
 	initial_free_space := calculate_free_space(targets, frozen)
+	chromium := line.items[0].document().font_rendering_policy() == .chromium
+	mut fractions := []f64{len: if chromium { line.items.len } else { 0 }}
 	mut iteration := 0
 	for iteration < line.items.len + 1 {
 		iteration++
@@ -741,22 +743,43 @@ fn resolve_flexible_lengths(mut state LayoutState, line FlexLine, container_main
 		}
 		mut remaining_free_space := calculate_free_space(targets, frozen)
 		mut factor_sum := 0.0
+		mut weight_sum := 0.0
 		for index, item in line.items {
 			if !frozen[index] {
-				factor_sum += if use_grow_factor {
+				factor := if use_grow_factor {
 					f64(item.computed_values().flex_grow())
 				} else {
 					f64(flex_used_shrink_factor(item.computed_values(), legacy_webkit_box))
 				}
+				factor_sum += factor
+				if chromium {
+					weight := if use_grow_factor { factor } else { factor * line.bases[index].to_double() }
+					weight_sum += weight
+					fractions[index] = if weight_sum > 0 { weight / weight_sum } else { 0.0 }
+				}
 			}
 		}
 		if factor_sum < 1 {
-			scaled_initial := initial_free_space.scaled(factor_sum)
+			scaled_initial := if chromium {
+				CSSPixels.truncated_value_for(initial_free_space.to_double() * factor_sum)
+			} else {
+				initial_free_space.scaled(factor_sum)
+			}
 			if flex_abs_pixels(scaled_initial).raw_value() < flex_abs_pixels(remaining_free_space).raw_value() {
 				remaining_free_space = scaled_initial
 			}
 		}
-		if use_grow_factor {
+		if chromium {
+			if (use_grow_factor && remaining_free_space.raw_value() <= 0)
+				|| (!use_grow_factor && remaining_free_space.raw_value() >= 0) {
+				for index in 0 .. line.items.len {
+					if !frozen[index] { targets[index] = line.hypotheticals[index] }
+				}
+				break
+			}
+			chromium_distribute_flex_space(line.bases, frozen, fractions, remaining_free_space,
+				mut targets)
+		} else if use_grow_factor {
 			mut cumulative_factor := 0.0
 			mut assigned := CSSPixels.new(0)
 			for index, item in line.items {
