@@ -155,7 +155,9 @@ pub fn (mut prepared PreparedDiskResponse) publish() bool {
 		// These are siblings with exact file names. A general move probes
 		// each destination and can move the file *inside* a directory.
 		target := path + suffix
-		if probe_cache_directories && os.is_dir(target) { return false }
+		// A directory at any companion path must never receive a temporary file,
+		// regardless of whether directory probing is enabled elsewhere.
+		if os.is_dir(target) { return false }
 		os.rename(prepared.temporary_prefix + suffix, target) or { return false }
 	}
 	prepared.temporary_prefix = ''
