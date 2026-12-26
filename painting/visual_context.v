@@ -7,6 +7,7 @@ pub struct ScrollVisualData {
 pub:
 	scroll_frame_index int
 	is_sticky          bool
+	sticky_snap_scale  f64
 }
 
 // Negates a scroll frame's offset during display-list replay so content such as a fixed background
@@ -25,6 +26,11 @@ pub:
 	device_pixel_scale f64 = 1.0
 	// SVG viewport clips retain their fractional layout edges.
 	layout_rect_override ?Rect
+	// Retain edge fractions so a sticky translation can precede snapping.
+	snap_top_residual f64
+	snap_bottom_residual f64
+	// An outer SVG establishes one snapped coordinate space for its paths.
+	snaps_svg_origin bool
 }
 
 pub fn (clip ClipVisualData) contains(point IntPoint) bool {

@@ -6,6 +6,7 @@ import painting
 // replaying it among CSS-coordinate transforms, retaining half-CSS-pixel edges.
 fn compatibility_clip_visual_data(box &BlockBox, rect LayoutRect, radii BoxRadii) painting.ClipVisualData {
 	scale := chromium_paint_pixel_scale(box.layout_handle)
+	mut snaps_svg_origin := false
 	mut precise_rect := ?painting.Rect(none)
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
@@ -13,13 +14,22 @@ fn compatibility_clip_visual_data(box &BlockBox, rect LayoutRect, radii BoxRadii
 			if parent := node.parent() {
 				if parent.is_svg_box() || parent.is_svg_svg_box() {
 					precise_rect = painting.Rect{rect.x, rect.y, rect.width, rect.height}
+				} else if overflow := box.overflow_clip {
+					// A fractional inset gives the viewport and border separate
+					// snap origins. Share the displacement only when they agree.
+					snaps_svg_origin = overflow.rect == rect && scale == 1
+						&& box.padding.top == 0 && box.border.top == 0
 				}
 			}
 		}
 	}
+	snapped := compatibility_rounded_int_rect(LayoutRect{rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale})
 	return painting.ClipVisualData{
 		layout_rect_override: precise_rect
-		rect:                 compatibility_rounded_int_rect(LayoutRect{rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale})
+		snaps_svg_origin:     snaps_svg_origin
+		rect:                 snapped
+		snap_top_residual:    rect.y * scale - snapped.y
+		snap_bottom_residual: (rect.y + rect.height) * scale - (snapped.y + snapped.height)
 		corner_radii:         compatibility_corner_radii(BoxRadii{
 			top_left:     CornerRadius{radii.top_left.x * scale, radii.top_left.y * scale}
 			top_right:    CornerRadius{radii.top_right.x * scale, radii.top_right.y * scale}

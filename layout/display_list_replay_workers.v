@@ -32,6 +32,7 @@ fn (step &CompatibilityCachedVisualReplayStep) can_project_on_worker() bool {
 fn apply_cached_visual_leaf_state(mut command PaintCommand, box &BlockBox, opacity_scale f64,
 	context &CompatibilityFlattenedVisualContext, transform [6]f64) {
 	command.transform = transform
+	apply_sticky_paint_origin(mut command, box, context)
 	command.fixed_to_viewport = box.fixed_to_viewport
 	command.group_opacity = context.group_opacity
 	if opacity_scale != 1.0 {

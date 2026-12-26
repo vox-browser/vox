@@ -978,6 +978,10 @@ pub mut:
 	glyph_run           ?&platform.GlyphRun = ?&platform.GlyphRun(none)
 	glyph_translation_x f64
 	glyph_translation_y f64
+	// Keep the discarded fraction of the line origin for live sticky replay.
+	// A zero scale means this run uses unsnapped coordinates.
+	glyph_snap_residual_y f32
+	glyph_snap_scale      f32
 	glyph_orientation   painting.Orientation
 	font_smoothing      css.FontSmoothing
 	opacity             f64 = 1.0 // the box's cumulative opacity (this box × its ancestors')
@@ -3536,13 +3540,13 @@ fn append_unselected_text_fragment_commands(mut commands []PaintCommand,
 				retained_run.refresh_replay_data()
 				text_command.glyph_run = retained_run
 				text_command.glyph_translation_x = first.x
-				text_command.glyph_translation_y = text_fragment_paint_top(first) + first.baseline
+				set_text_fragment_baseline(mut text_command, first, 0)
 				text_command.glyph_orientation = first.paintable_fragment.orientation
 			}
 		} else if combined_run := combined_text_fragment_glyph_run(fragments[i..j], run_left) {
 			text_command.glyph_run = combined_run
 			text_command.glyph_translation_x = run_left
-			text_command.glyph_translation_y = text_fragment_paint_top(first) + first.baseline
+			set_text_fragment_baseline(mut text_command, first, 0)
 			text_command.glyph_orientation = first.paintable_fragment.orientation
 		}
 		if run := text_command.glyph_run {
@@ -3800,8 +3804,7 @@ fn paint_text_shadow(mut commands []PaintCommand, fragment TextFragment,
 		if retained_run := glyph_run {
 			shadow_command.glyph_run = retained_run
 			shadow_command.glyph_translation_x = fragment.x + layer.offset_x
-			shadow_command.glyph_translation_y = text_fragment_paint_top(fragment) + fragment.baseline +
-				layer.offset_y
+			set_text_fragment_baseline(mut shadow_command, fragment, layer.offset_y)
 		}
 		commands << shadow_command
 	}
@@ -3810,19 +3813,33 @@ fn paint_text_shadow(mut commands []PaintCommand, fragment TextFragment,
 // Blink snaps the containing paint fragment's origin, preserving each text
 // box's alignment inside it. Culled inline ancestors keep the line's origin;
 // decorated or spaced inline boxes establish an origin of their own.
-fn text_fragment_paint_top(fragment TextFragment) f64 {
+fn text_fragment_snap_scale(fragment &TextFragment) f64 {
 	if fragment.paintable_fragment.orientation == .horizontal {
 		if run := fragment.paintable_fragment.glyph_run {
 			if run.font().font_rendering_policy == .chromium {
-				scale := chromium_paint_pixel_scale(fragment.layout_handle)
-				if top := fragment.paint_line_top {
-					return fragment.y + math.floor(top * scale + 0.5) / scale - top
-				}
-				return math.floor(fragment.y * scale + 0.5) / scale
+				return chromium_paint_pixel_scale(fragment.layout_handle)
 			}
 		}
 	}
-	return fragment.y
+	return 0
+}
+
+fn text_fragment_snap_residual(fragment &TextFragment, scale f64) f64 {
+	if scale == 0 { return 0 }
+	top := fragment.paint_line_top or { fragment.y }
+	return top - math.floor(top * scale + 0.5) / scale
+}
+
+fn text_fragment_paint_top(fragment TextFragment) f64 {
+	return fragment.y - text_fragment_snap_residual(fragment, text_fragment_snap_scale(fragment))
+}
+
+fn set_text_fragment_baseline(mut command PaintCommand, fragment &TextFragment, offset_y f64) {
+	scale := text_fragment_snap_scale(fragment)
+	residual := text_fragment_snap_residual(fragment, scale)
+	command.glyph_snap_scale = f32(scale)
+	command.glyph_snap_residual_y = f32(residual)
+	command.glyph_translation_y = fragment.y - residual + fragment.baseline + offset_y
 }
 
 // PaintableWithLines.cpp::paint_text_fragment().
@@ -3854,7 +3871,7 @@ fn paint_text_fragment(mut commands []PaintCommand, fragment TextFragment,
 		retained_run.refresh_replay_data()
 		text_command.glyph_run = retained_run
 		text_command.glyph_translation_x = fragment.x
-		text_command.glyph_translation_y = text_fragment_paint_top(fragment) + fragment.baseline
+		set_text_fragment_baseline(mut text_command, fragment, 0)
 		text_command.glyph_orientation = fragment.paintable_fragment.orientation
 	}
 	span_rect := text_span_rect(fragment, span)

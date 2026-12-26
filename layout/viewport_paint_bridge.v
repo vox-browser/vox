@@ -932,6 +932,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 		own_state = tree.append(painting.ScrollVisualData{
 			scroll_frame_index: box.sticky_scroll_frame_index
 			is_sticky: true
+			sticky_snap_scale: if box.snaps_background_rect { chromium_paint_pixel_scale(box.layout_handle) } else { 0 }
 		}, own_state)
 	}
 	box.own_effects_visual_context_idx = 0
@@ -2018,6 +2019,8 @@ fn viewport_invalidate_all_paint_caches(target voidptr) {
 
 struct CompatibilityFlattenedVisualContext {
 mut:
+	sticky_y        f64
+	sticky_scale    f64
 	transform       [6]f64 = [f64(1), 0, 0, 1, 0, 0]!
 	matrix_4x4      css.FloatMatrix4x4
 	backface_culled bool
@@ -2197,6 +2200,10 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 		}
 		painting.ScrollVisualData {
 			offset := snapshot.device_offset_for_index(node.data.scroll_frame_index)
+			if node.data.is_sticky {
+				flattened.sticky_y += offset.y
+				flattened.sticky_scale = node.data.sticky_snap_scale
+			}
 			flattened.transform = multiply_affine(flattened.transform, translated_affine(offset.x, offset.y))
 			flattened.matrix_4x4 = flattened.matrix_4x4.multiply(css.translation_matrix_4x4(offset.x, offset.y, 0))
 		}
@@ -2206,7 +2213,7 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 			flattened.matrix_4x4 = flattened.matrix_4x4.multiply(css.translation_matrix_4x4(-offset.x, -offset.y, 0))
 		}
 		painting.ClipVisualData {
-			local_clip := compatibility_clip_layout_rect(node.data)
+			local_clip := sticky_clip_rect(node.data, flattened)
 			flattened.clips << PaintClip{
 				rect: local_clip
 				corner_radii: compatibility_clip_layout_radii(node.data)
@@ -2218,6 +2225,13 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 			} else {
 				flattened.has_clip = true
 				flattened.clip = clip
+			}
+			if node.data.snaps_svg_origin && flattened.sticky_y != 0 {
+				// The root CTM already contains the snapped viewport origin.
+				// Move its entire user space with the clip, once.
+				shift := local_clip.y - compatibility_clip_layout_rect(node.data).y
+				flattened.transform[5] += shift
+				flattened.sticky_y = 0
 			}
 		}
 		painting.ClipPathVisualData {
@@ -2802,6 +2816,7 @@ $if test {
 				if hidden_guide { continue }
 				mut command := *cached_command
 				command.transform = chromium_border_replay_transform(cached_command, context.transform, &tree)
+				apply_sticky_paint_origin(mut command, step.box, context)
 				command.fixed_to_viewport = step.box.fixed_to_viewport
 				if recording_clip := command.recording_clip {
 					mapped_recording_clip := compatibility_affine_map_rect(context.transform, recording_clip)
