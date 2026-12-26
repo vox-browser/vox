@@ -209,3 +209,27 @@ fn test_large_jpeg_and_webp_yuv_uploads_match_serial_mips() {
 		assert source_unchanged, 'source plane bytes changed'
 	}
 }
+
+fn test_mildly_minified_jpeg_crop_samples_native_luma_and_chroma_centers() {
+	mut planes := []u8{len: 24, init: u8(80 + 30 * (index / 6))}
+	planes << [u8(112), 128, 144, 112, 128, 144]
+	planes << []u8{len: 6, init: 128}
+	crop := [f64(0.5), 0.25, 5, 3.5]!
+	// Y interpolates vertically to 90, 125 and 160. The four horizontal
+	// samples from the three Cb texels have offsets -15, -5, 5 and 15.
+	pixels := jpeg_background_pixels(planes, 6, 4, true, crop, 4, 3) or { panic('native crop') }
+	assert pixels.len == 48
+	for y, luma in [90, 125, 160] {
+		for x, blue in [-27, -9, 9, 27] {
+			at := (y * 4 + x) * 4
+			assert pixels[at] == luma
+			assert pixels[at + 2] == luma + blue
+			assert pixels[at + 3] == 255
+		}
+	}
+	assert jpeg_background_pixels(planes[..35], 6, 4, true, crop, 4, 3) == none
+	assert jpeg_background_pixels(planes, 6, 4, true, crop, 3, 3) == none
+	assert jpeg_background_pixels(planes, 6, 4, true, crop, 6, 3) == none
+	assert !jpeg_native_crop_supported(6, 4, [f64(0), 0, 6, 4]!, 5, 3)
+	assert !jpeg_native_crop_supported(6, 4, [f64(1), 0, 4, 4]!, 4, 4)
+}

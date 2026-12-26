@@ -6394,6 +6394,8 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				if command.clip_list != unsafe { nil } && command.clip_list.items.len > 0 {
 					for clip_index, clip in command.clip_list.items {
 						if glyph_rectangle_clip != none && chromium_transferable_glyph_clip(clip) { continue }
+						if app.chromium_background_uses_local_origin
+							&& chromium_coincident_image_clip(command, clip) { continue }
 						if document_rectangle_clip_dedup && app.document != unsafe { nil }
 							&& app.document.font_rendering_policy() == .chromium
 							&& chromium_duplicate_rectangle_clip(command, clip_index) {
@@ -7006,7 +7008,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					clip_data := replaced_image_gpu_clip_data(command, clip, radii, gpu_image_ancestor_clip)
 					image_clip_radii_ptr := if gpu_clip { unsafe { &clip_data[4] } } else { unsafe { &f32(nil) } }
 					C.native_begin_clip()
-					if !gpu_clip || gpu_image_ancestor_clip >= 0 {
+					if !gpu_clip || (gpu_image_ancestor_clip >= 0
+						&& !(app.chromium_background_uses_local_origin && chromium_coincident_image_clip(command,
+							command.clip_list.items[gpu_image_ancestor_clip]))) {
 						C.native_add_corner_rounded_clip(f32(clip.x), f32(clip.y), f32(clip.width), f32(clip.height), f32(radii.top_left.horizontal), f32(radii.top_left.vertical), f32(radii.top_right.horizontal), f32(radii.top_right.vertical), f32(radii.bottom_right.horizontal), f32(radii.bottom_right.vertical), f32(radii.bottom_left.horizontal), f32(radii.bottom_left.vertical), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 					}
 					if app.draw_sampled_jpeg(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
@@ -7026,7 +7030,11 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						C.native_end_clip()
 						return
 					}
-					C.native_draw_image_part_transformed_clipped(image, f32(draw_rect.x), f32(draw_rect.y), f32(draw_rect.width), f32(draw_rect.height), source_rect[0], source_rect[1], source_rect[2], source_rect[3], clip_data[0], clip_data[1], clip_data[2], clip_data[3], f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.width), f32(app.ctx.height), f32(command.opacity), if result.bitmap.scaling == .nearest_neighbor {
+					replay_clip := chromium_image_device_clip(painting.Rect{f64(draw_rect.x), f64(draw_rect.y),
+						f64(draw_rect.width), f64(draw_rect.height)},
+						painting.Rect{clip_data[0], clip_data[1], clip_data[2], clip_data[3]}, matrix,
+						app.chromium_background_uses_local_origin && gpu_clip, clip_data[4..12].any(it != 0))
+					C.native_draw_image_part_transformed_clipped(image, f32(draw_rect.x), f32(draw_rect.y), f32(draw_rect.width), f32(draw_rect.height), source_rect[0], source_rect[1], source_rect[2], source_rect[3], f32(replay_clip.x), f32(replay_clip.y), f32(replay_clip.width), f32(replay_clip.height), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.width), f32(app.ctx.height), f32(command.opacity), if result.bitmap.scaling == .nearest_neighbor {
 						1
 					} else {
 						0
@@ -7330,6 +7338,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			}
 			// Border-trimmed destinations keep the generic tile walk. Blink snaps
 			// in its paint-offset space, so resolve a translated command there.
+			snap_offset := chromium_background_snap_offset(matrix, app.chromium_background_uses_local_origin)
 			mut chromium_single_tile := ?ChromiumSingleTileBackground(none)
 			if gpu_bitmap_tiles && pattern_flags == 0 && image_bounds == clip
 				&& matrix[0] == 1 && matrix[1] == 0 && matrix[2] == 0 && matrix[3] == 1 {
@@ -7339,13 +7348,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				if background_data := image_data.background_layer_data {
 					if background_data.layout_coordinate_scale == 1 && paint_rect.width > 0
 						&& paint_rect.height > 0 {
-						offset_x, offset_y := matrix[4], matrix[5]
 						if single := chromium_single_tile_background(background_data.layer,
-							background_data.resolution_context, paint_rect.translated(painting.Point{offset_x, offset_y}),
-							area.translated(painting.Point{offset_x, offset_y}), f64(intrinsic_width), f64(intrinsic_height)) {
+							background_data.resolution_context, paint_rect.translated(snap_offset),
+							area.translated(snap_offset), f64(intrinsic_width), f64(intrinsic_height)) {
 							chromium_single_tile = ChromiumSingleTileBackground{
 								...single
-								destination: single.destination.translated(painting.Point{-offset_x, -offset_y})
+								destination: single.destination.translated(painting.Point{-snap_offset.x, -snap_offset.y})
 							}
 						}
 					}
@@ -7444,10 +7452,11 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					painting.IntSize{image.width, image.height},
 					painting.IntSize{int(destination.width), int(destination.height)})
 				// Snap the clip in the same translated space as the destination.
-				offset := painting.Point{matrix[4], matrix[5]}
-				device_clip := pixel_snapped_background_bitmap_rect(original_clip.translated(offset))
-					.translated(painting.Point{-offset.x, -offset.y})
+				snapped_clip := pixel_snapped_background_bitmap_rect(original_clip.translated(snap_offset))
+					.translated(painting.Point{-snap_offset.x, -snap_offset.y})
 				$if macos {
+					device_clip := chromium_image_device_clip(destination, snapped_clip, matrix,
+						app.chromium_background_uses_local_origin, tile_clip_radii.any(it != 0))
 					local := chromium_background_local_origin(destination, source, device_clip, matrix, image.width, image.height,
 						app.chromium_background_uses_local_origin)
 					if scaling_mode != .nearest_neighbor && !command.apply_force_dark_to_image {

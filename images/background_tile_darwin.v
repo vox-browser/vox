@@ -6,6 +6,7 @@ import imageraster
 import os
 import painting
 import platform
+import yuv
 
 // Quartz expands a fractional source crop to whole texels before scaling it.
 // Resolve minified tiles at the snapped destination size so the native
@@ -14,9 +15,12 @@ fn (mut app BrowserApp) sampled_background_tile(image &gg.Image, url string, sou
 	destination painting.Rect) ?&gg.Image {
 	if image.path != '' || image.nr_channels != 6 || image.width < 1 || image.height < 1
 		|| destination.width < 1 || destination.height < 1
-		|| source.width < destination.width * 2 || source.height < destination.height * 2
 		|| image.width > 4096 || image.height > 4096 || image.width * image.height > 4 * 1024 * 1024
 		|| C.native_raster_device_pixel_ratio() != 1 { return none }
+	tw, th := int(destination.width), int(destination.height)
+	crop := [source.x, source.y, source.width, source.height]!
+	if (source.width < destination.width * 2 || source.height < destination.height * 2)
+		&& !yuv.jpeg_native_crop_supported(image.width, image.height, crop, tw, th) { return none }
 	mut scratch := platform.begin_thread_scratch('Background image sampling')
 	defer { scratch.finish() }
 	bytes := app.background_image_decode_bytes(url) or { return none }
@@ -25,8 +29,6 @@ fn (mut app BrowserApp) sampled_background_tile(image &gg.Image, url string, sou
 	if !jpeg && (bytes[0] != 137 || image.data == unsafe { nil } || app.document == unsafe { nil }
 		|| source != painting.Rect{0, 0, f64(image.width), f64(image.height)}
 		|| app.document.rendering_device_pixel_ratio() != 1) { return none }
-	tw, th := int(destination.width), int(destination.height)
-	crop := [source.x, source.y, source.width, source.height]!
 	key := '\x00sampled-background:${fastsha256.sum(bytes).hex()}:${tw}x${th}:${crop}'
 	for i in 0 .. app.sampled_background_tiles.len {
 		if app.sampled_background_tiles[i].key == key {

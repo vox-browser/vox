@@ -4,32 +4,53 @@ import math
 import cpuraster
 import imageraster
 
+// A mildly minified crop uses the original JPEG planes. At half size
+// Chromium switches to a scaled decode. Intermediate scales need mip filtering.
+pub fn jpeg_native_crop_supported(width int, height int, source [4]f64, tw int, th int) bool {
+	return tw > 0 && th > 0 && tw <= 2048 && th <= 2048
+		&& source[2] >= tw && source[3] >= th && (source[2] > tw || source[3] > th)
+		&& source[2] < math.sqrt2 * tw && source[3] < math.sqrt2 * th
+		&& (source[2] < width || source[3] < height)
+}
+
 // A single background tile may expose only a fractional rectangle of a
 // decoded JPEG. Choose the decode size for the complete scaled image, then
 // sample the visible subset in that texture before converting to RGB.
 pub fn jpeg_background_pixels(planes []u8, width int, height int, subsampled bool,
 	source [4]f64, tw int, th int) ?[]u8 {
-	if tw <= 0 || th <= 0 || tw > 2048 || th > 2048 || source.any(!math.is_finite(it) || it < 0)
-		|| source[2] < 2 * tw || source[3] < 2 * th
+	native_crop := jpeg_native_crop_supported(width, height, source, tw, th)
+	if width <= 0 || height <= 0 || width > 4096 || height > 4096 || width * height > 4 * 1024 * 1024
+		|| tw <= 0 || th <= 0 || tw > 2048 || th > 2048 || source.any(!math.is_finite(it) || it < 0)
+		|| (!native_crop && (source[2] < 2 * tw || source[3] < 2 * th))
 		|| source[0] + source[2] > width || source[1] + source[3] > height {
 		return none
 	}
 	full_width := f64(tw) * width / source[2]
 	full_height := f64(th) * height / source[3]
-	dw, dh := imageraster.decode_size(width, height, full_width, full_height) or { return none }
+	mut dw, mut dh := width, height
+	if !native_crop {
+		dw, dh = imageraster.decode_size(width, height, full_width, full_height) or { return none }
+	}
 	// More severe residual minification needs another mip level.
 	if dw / full_width >= math.sqrt2 || dh / full_height >= math.sqrt2 { return none }
-	data := jpeg_scaled_planes(planes, width, height, dw, dh, subsampled) or { return none }
+	data := if native_crop { planes } else {
+		jpeg_scaled_planes(planes, width, height, dw, dh, subsampled) or { return none }
+	}
+	cw := if native_crop && subsampled { (dw + 1) / 2 } else { dw }
+	ch := if native_crop && subsampled { (dh + 1) / 2 } else { dh }
+	if data.len != dw * dh + 2 * cw * ch { return none }
 	n := dw * dh
-	ys, us, vs := data[..n], data[n..2 * n], data[2 * n..]
+	ys, us, vs := data[..n], data[n..n + cw * ch], data[n + cw * ch..]
 	mut pixels := []u8{len: tw * th * 4}
 	for y in 0 .. th {
 		sy := (source[1] + (y + 0.5) * source[3] / th) * dh / height - 0.5
+		cy := if ch == dh { sy } else { (sy + 0.5) * ch / dh - 0.5 }
 		for x in 0 .. tw {
 			sx := (source[0] + (x + 0.5) * source[2] / tw) * dw / width - 0.5
 			yy := jpeg_plane_sample(ys, dw, dh, sx, sy)
-			u := jpeg_plane_sample(us, dw, dh, sx, sy) - 128
-			v := jpeg_plane_sample(vs, dw, dh, sx, sy) - 128
+			cx := if cw == dw { sx } else { (sx + 0.5) * cw / dw - 0.5 }
+			u := jpeg_plane_sample(us, cw, ch, cx, cy) - 128
+			v := jpeg_plane_sample(vs, cw, ch, cx, cy) - 128
 			i := (y * tw + x) * 4
 			pixels[i] = jpeg_rgb_byte(yy + 1.402 * v)
 			pixels[i + 1] = jpeg_rgb_byte(yy - 0.344136 * u - 0.714136 * v)
