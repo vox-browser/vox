@@ -41,6 +41,8 @@ struct C.VoxGraphitePath {
 	dash_count         int
 	dash_intervals     &f64
 	dash_offset        f64
+	layer_count        int
+	layer_opacity      f32
 }
 
 // The native bridge passes the surface type back to the V rasterizer.

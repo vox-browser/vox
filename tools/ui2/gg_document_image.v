@@ -23,6 +23,40 @@ pub fn document_image_srgb_gamut_supported() bool {
 	return gradient_snippet_file.to_string().contains('_11_gamma < 0.0f')
 }
 
+// Restore a save_layer with opacity on the resolved texture. As in GG's
+// restore_layer, retire the texture only after its parent has flushed.
+pub fn (mut s GpuSurface) restore_document_opacity(alpha f32) ! {
+	if s.layer == unsafe { nil } {
+		// An empty clip leaves only a regular save.
+		s.restore()
+		return
+	}
+	mut layer := s.layer
+	if layer.layer != unsafe { nil } || layer.save_count > 0 {
+		layer.restore_document_opacity(alpha)!
+		return
+	}
+	s.layer = unsafe { nil }
+	s.device_restore()
+	s.retired << layer
+	layer.flush()!
+	saved := s.transform
+	defer { s.transform = saved }
+	s.transform = Transform.new(Matrix.translate(f32(layer.origin_x), f32(layer.origin_y)))
+	s.draw_shape(ShapeGeometry{
+		kind: .rect
+		rect: Rect.ltrb(0, 0, f32(layer.width), f32(layer.height))
+	}, Paint{
+		anti_alias: true
+		layer_image: LayerImage{
+			image:          layer.color
+			texture_width:  layer.texture_width
+			texture_height: layer.texture_height
+			mask_color:     Color4f{alpha, alpha, alpha, alpha}
+		}
+	})!
+}
+
 struct DocumentImageSampler {
 mut:
 	sampler gfx.Sampler

@@ -120,6 +120,9 @@ typedef struct {
     int dash_count;
     const double *dash_intervals;
     double dash_offset;
+    // First paint of an isolated child in an SVG batch. Includes this paint.
+    int layer_count;
+    float layer_opacity;
 } VoxGraphitePath;
 
 typedef struct {

@@ -84,12 +84,16 @@ fn test_svg_batch_cache_tracks_dash_intervals_and_phase_by_value() {
 	assert !path_supported(&path)
 }
 
-fn test_svg_batch_intersects_and_caches_each_rounded_clip() {
-	data := [f32(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+fn svg_batch_square_segments() []f32 {
+	return [f32(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 24, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+fn test_svg_batch_intersects_and_caches_each_rounded_clip() {
+	data := svg_batch_square_segments()
 	matrix := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
 	path := C.VoxGraphitePath{matrix: matrix, segments: data.data, segment_count: 5, alpha: 255}
 	viewport := [f32(0), 0, 24, 24]!
@@ -110,4 +114,40 @@ fn test_svg_batch_intersects_and_caches_each_rounded_clip() {
 		assert full[(24 + 22) * 4 + 3] == if radius == 12 { u8(0) } else { u8(255) }
 		assert full[(12 * 24 + 12) * 4 + 3] == 255
 	}
+}
+
+fn test_svg_child_opacity_resolves_before_shared_rounded_clip() {
+	data := svg_batch_square_segments()
+	matrix := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	base := C.VoxGraphitePath{matrix: matrix, segments: data.data, segment_count: 5, alpha: 255}
+	viewport := [f32(0), 0, 24, 24]!
+	clip := [f32(0), 0, 24, 24, 12, 12, 12, 12, 12, 12, 12, 12]!
+	flags := i32(svg_isolated | svg_hard_viewport)
+	region := SurfaceRegion{surface_width: 24, surface_height: 24, width: 24, height: 24}
+	mut reference := []u8{len: 24 * 24 * 4}
+	assert draw_svg_image(reference.data, 24, 24, 96, flags, &base, 1, &matrix[0],
+		&viewport[0], [clip]) == 1
+	mut paths := [base, C.VoxGraphitePath{ ...base, red: 255, layer_count: 2 },
+		C.VoxGraphitePath{ ...base, blue: 255 }]
+	for alpha in [f32(0.5), 0.25, 0.5] {
+		paths[1].layer_opacity = alpha
+		mut full := []u8{len: reference.len}
+		mut tile := []u8{len: reference.len}
+		assert draw_svg_image(full.data, 24, 24, 96, flags, paths.data, 3, &matrix[0],
+			&viewport[0], [clip]) == 1
+		assert draw_svg_image_region(tile.data, 96, region, flags, paths.data, 3, &matrix[0],
+			&viewport[0], [clip]) == 1
+		assert full == tile
+		// The opaque blue paint occludes all red before the child fades.
+		center := (12 * 24 + 12) * 4
+		assert full[center..center + 4] == [u8(alpha * 256), 0, 0, 255]
+		for i in 0 .. 24 * 24 {
+			assert full[i * 4 + 3] == reference[i * 4 + 3]
+		}
+	}
+	paths[1].layer_count = 3
+	mut unchanged := reference.clone()
+	assert draw_svg_image(unchanged.data, 24, 24, 96, flags, paths.data, 3, &matrix[0],
+		&viewport[0], [clip]) == 0
+	assert unchanged == reference
 }

@@ -87,6 +87,17 @@ fn chromium_svg_same_fill_clip(a &layout.PaintCommand, b &layout.PaintCommand) b
 	return left == right
 }
 
+// A non-scaling stroke resolves on its own surface even when it is
+// the only paint. Multiple paints must composite before applying alpha.
+fn chromium_svg_needs_child_layer(commands []layout.PaintCommand, start int) bool {
+	if start + 2 >= commands.len || commands[start + 2].kind != 'end_css_effect_layer' {
+		return true
+	}
+	inner := &commands[start + 1]
+	return chromium_svg_batch_has_both_paints(inner) || (inner.svg_data.non_scaling_stroke
+		&& (inner.stroke_color != '' || inner.svg_data.has_gradient_stroke()))
+}
+
 // A single SVG graphics paint can absorb the scope's opacity. CSS opacity
 // on an outer viewport and multi-paint groups still need their own surface.
 fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, start int,
@@ -100,15 +111,67 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 	inner := &commands[start + 1]
 	return layer.svg_graphics_opacity && closing.kind == layer.kind && closing.scope_id == layer.scope_id
 		&& chromium_svg_batch_paint_supported(inner, parent_opacity * layer.opacity)
-		// A non-scaling stroke resolves on its own opacity surface before
-		// blending with neighboring paths, even for a single stroke.
-		&& !(inner.svg_data.non_scaling_stroke && (inner.stroke_color != ''
-			|| inner.svg_data.has_gradient_stroke()))
-		&& !chromium_svg_batch_has_both_paints(inner)
+		&& !chromium_svg_needs_child_layer(commands, start)
 		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
 }
 
 const svg_scope_search_limit = 256
+
+// Keep a parent's paints and its isolated children on one surface so the
+// ancestor clip is applied once. Leave the parent boundaries to native replay.
+// Deeper or partial groups use the ordinary run scanner below.
+fn chromium_svg_nested_group_end(commands []layout.PaintCommand, layers []int, start int) int {
+	if start <= 0 || start >= commands.len || layers.len != commands.len { return start }
+	parent := normal_opacity_paint_layer(&commands[start - 1]) or { return start }
+	if !parent.svg_graphics_opacity { return start }
+	mut child := -1
+	mut first := -1
+	mut contributions := 0
+	mut isolated := false
+	mut opacity := parent.opacity
+	for i in start .. math.min(commands.len, start + svg_scope_search_limit) {
+		if layers[i] != layers[start - 1] { return start }
+		command := &commands[i]
+		match command.kind {
+			'begin_css_effect_layer' {
+				if child >= 0 { return start }
+				scope := normal_opacity_paint_layer(command) or { return start }
+				if !scope.svg_graphics_opacity || f32(scope.opacity) <= 0 { return start }
+				child = i
+				opacity = parent.opacity * scope.opacity
+			}
+			'end_css_effect_layer' {
+				closing := command.visual_layer_data or { return start }
+				open_index := if child >= 0 { child } else { start - 1 }
+				opening := commands[open_index].visual_layer_data or { return start }
+				if closing.kind != opening.kind || closing.scope_id != opening.scope_id { return start }
+				if child < 0 {
+					return if isolated && contributions > 1 { i } else { start }
+				}
+				if i == child + 1 { return start }
+				isolated = isolated || chromium_svg_needs_child_layer(commands, child)
+				contributions++
+				child = -1
+				opacity = parent.opacity
+			}
+			'draw_svg_path' {
+				if !chromium_svg_batch_paint_supported(command, opacity)
+					|| !chromium_svg_opacity_clip_contains_fill(&commands[start - 1], command)
+					|| (child >= 0 && !chromium_svg_opacity_clip_contains_fill(&commands[child], command)) {
+					return start
+				}
+				if first < 0 {
+					first = i
+				} else if !chromium_svg_same_fill_clip(&commands[first], command) {
+					return start
+				}
+				if child < 0 { contributions++ }
+			}
+			else { return start }
+		}
+	}
+	return start
+}
 
 // The native layer stack applies the enclosing opacity after the paths
 // resolve. Check that we stay inside the same graphics surface throughout.
@@ -285,7 +348,8 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 			|| app.document.font_rendering_policy() != .chromium {
 			return start
 		}
-		end := chromium_svg_fill_run_end(commands, layers, start)
+		mut end := chromium_svg_nested_group_end(commands, layers, start)
+		if end == start { end = chromium_svg_fill_run_end(commands, layers, start) }
 		if end == start { return start }
 		first := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
 		clips := chromium_svg_batch_clips(&commands[first]) or { return start }

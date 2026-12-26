@@ -41,6 +41,8 @@ pub mut:
 	dash_count         i32
 	dash_intervals     &f64
 	dash_offset        f64
+	layer_count        i32
+	layer_opacity      f32
 }
 
 // path_supported reports whether gg.canvas may reproduce the descriptor:

@@ -132,8 +132,23 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 	}
 	layered := flags & svg_isolated != 0 || (clips.len > 0 && flags & svg_direct_clip == 0)
 	if layered { target.save_layer(none)! }
+	mut child_end := 0
+	mut opacity := f32(0)
 	for index in 0 .. int(count) {
-		draw_descriptor(mut target, unsafe { &paths[index] }, parent_matrix, none)!
+		path := unsafe { &paths[index] }
+		if path.layer_count != 0 {
+			if flags & svg_isolated == 0 || index < child_end || path.layer_count < 1
+				|| path.layer_count > count - index || !(path.layer_opacity > 0 && path.layer_opacity <= 1) {
+				return error('invalid SVG opacity layer')
+			}
+			child_end = index + path.layer_count
+			opacity = path.layer_opacity
+			target.save_layer(none)!
+		}
+		draw_descriptor(mut target, path, parent_matrix, none)!
+		if index + 1 == child_end {
+			target.restore_document_opacity(opacity)!
+		}
 	}
 	if layered { target.restore() }
 }

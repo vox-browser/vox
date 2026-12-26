@@ -649,7 +649,7 @@ fn test_svg_batch_preserves_transformed_rounded_clips_and_stops_at_different_cor
 	assert chromium_svg_fill_run_end([first, stroke], [0, 1], 1) == 2
 }
 
-fn test_svg_nested_non_scaling_stroke_splits_parent_without_consuming_opacity() {
+fn test_svg_nested_non_scaling_stroke_joins_parent_with_split_run_fallback() {
 	mut document := html.parse_document('<!doctype html><svg width="34" height="34" viewBox="0 0 20 20">
 		<linearGradient id="g"><stop stop-color="gold"/><stop offset="1" stop-color="orange"/></linearGradient>
 		<g opacity=".6">
@@ -673,6 +673,11 @@ fn test_svg_nested_non_scaling_stroke_splits_parent_without_consuming_opacity() 
 		}
 		paths++
 		assert chromium_svg_run_surface(commands, i) == .opacity_group
+		if paths == 1 {
+			assert chromium_svg_nested_group_end(commands, plan.command_layers, i) == i + 5
+		} else {
+			assert chromium_svg_nested_group_end(commands, plan.command_layers, i) == i
+		}
 		assert end == i + 1
 		if paths == 2 {
 			assert command.svg_data.non_scaling_stroke
@@ -702,6 +707,37 @@ fn test_nested_svg_batches_require_balanced_scopes_on_one_raster_layer() {
 	commands := [open, begin, child, child, end, close]
 	layers := []int{len: commands.len, init: 1}
 	assert chromium_svg_fill_run_end(commands, layers, 2) == 4
+	assert chromium_svg_nested_group_end(commands, layers, 1) == 1
+	parent := layout.PaintCommand{ ...gradient, opacity: 0.5, group_opacity: 0.5 }
+	both := layout.PaintCommand{ ...child, stroke_color: '#345', stroke_width: 1 }
+	for group in [
+		[open, begin, child, child, end, parent, close],
+		[open, parent, begin, both, end, close],
+		[open, begin, both, end, begin, child, end, close],
+		[open, begin, both, end, begin, both, end, close],
+	] {
+		mut same := []int{len: group.len}
+		assert chromium_svg_nested_group_end(group, same, 1) == group.len - 1
+		assert chromium_svg_run_surface(group, 1) == .opacity_group
+		for i in 0 .. group.len {
+			same[i] = 1
+			assert chromium_svg_nested_group_end(group, same, 1) == 1
+			same[i] = 0
+		}
+	}
+	for group in [
+		[open, parent, begin, child, end, close],
+		[open, parent, begin, both, close, end],
+		[open, parent, begin, both, end],
+		[open, parent, begin, both, child, end, end],
+		[open, parent, begin, both, parent, end, close],
+		[open, parent, begin, both, end, begin, end, close],
+		[open, parent, begin, both, end, layout.PaintCommand{kind: 'draw_text'}, close],
+		[open, parent, begin, layout.PaintCommand{ ...both, has_clip: true, clip_width: 8,
+			clip_height: 8 }, end, close],
+	] {
+		assert chromium_svg_nested_group_end(group, []int{len: group.len}, 1) == 1
+	}
 
 	// A third, single-paint group can fold into the inner run. Both
 	// enclosing surfaces still apply their opacity at their own ends.
@@ -710,6 +746,7 @@ fn test_nested_svg_batches_require_balanced_scopes_on_one_raster_layer() {
 	deep := [open, begin, child, layout.PaintCommand{ ...open, visual_layer_data: third },
 		tint, layout.PaintCommand{ ...close, visual_layer_data: third }, end, close]
 	assert chromium_svg_fill_run_end(deep, []int{len: deep.len}, 2) == 6
+	assert chromium_svg_nested_group_end(deep, []int{len: deep.len}, 1) == 1
 
 	for i in [0, 1, 3, 4, 5] {
 		mut split := layers.clone()

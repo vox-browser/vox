@@ -339,16 +339,34 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 		// Keep descriptor buffers alive until the native batch returns.
 		mut stop_storage := [][]f32{}
 		mut dash_storage := [][]f64{}
+		mut child_start := -1
+		mut child_opacity := f32(0)
+		mut paint_opacity := opacity
 		for index in start .. end {
 			command := &commands[index]
-			if command.kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
-			// Only a scope consumed by this batch folds into the paint. When
-			// replay started inside an open layer its opacity stays on the layer.
-			paint_opacity := if index > start && commands[index - 1].kind == 'begin_css_effect_layer' {
-				scope := commands[index - 1].visual_layer_data or { return start }
-				scope.opacity
-			} else {
-				opacity
+			if command.kind == 'begin_css_effect_layer' {
+				scope := command.visual_layer_data or { return start }
+				if chromium_svg_needs_child_layer(commands, index) {
+					child_start = paths.len
+					child_opacity = f32(scope.opacity)
+				} else {
+					paint_opacity = scope.opacity
+				}
+				continue
+			}
+			if command.kind == 'end_css_effect_layer' {
+				if child_start >= 0 {
+					// Count descriptors, since one command can emit both fill and stroke.
+					if paths.len == child_start { return start }
+					paths[child_start] = C.VoxGraphitePath{
+						...paths[child_start]
+						layer_count:   paths.len - child_start
+						layer_opacity: child_opacity
+					}
+					child_start = -1
+				}
+				paint_opacity = opacity
+				continue
 			}
 			if scale != 1 && command.svg_data.non_scaling_stroke {
 				scaled := chromium_svg_layout_stroke(command, scale)
