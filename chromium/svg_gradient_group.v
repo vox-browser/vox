@@ -108,17 +108,100 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
 }
 
+const svg_scope_search_limit = 256
+
+// The native layer stack applies the enclosing opacity after the paths
+// resolve. Check that we stay inside the same graphics surface throughout.
+fn chromium_svg_balanced_run(commands []layout.PaintCommand, layers []int, start int, end int,
+	expected f64) bool {
+	if end >= commands.len || layers[end] != layers[start]
+		|| commands[end].kind !in ['begin_css_effect_layer', 'end_css_effect_layer'] {
+		return false
+	}
+	// Common case: the run fills a single opacity layer.
+	if opening := normal_opacity_paint_layer(&commands[start - 1]) {
+		if !opening.svg_graphics_opacity { return false }
+		if opening.opacity == expected && commands[end].kind == 'end_css_effect_layer' {
+			closing := commands[end].visual_layer_data or { return false }
+			return closing.kind == opening.kind && closing.scope_id == opening.scope_id
+		}
+	}
+	// A nested surface can split the parent's paths. Look past completed
+	// siblings to find the outer group. Limit work on either side of the run.
+	mut depth := 0
+	mut outer := -1
+	for i := start - 1; i >= 0 && start - i <= svg_scope_search_limit; i-- {
+		if layers[i] != layers[start] { break }
+		match commands[i].kind {
+			'end_css_effect_layer' { depth++ }
+			'begin_css_effect_layer' {
+				if depth > 0 {
+					depth--
+				} else {
+					layer := normal_opacity_paint_layer(&commands[i]) or { break }
+					if !layer.svg_graphics_opacity { break }
+					outer = i
+				}
+			}
+			'draw_svg_path' {}
+			else { break }
+		}
+	}
+	if outer < 0 { return false }
+	// Check paired boundaries and multiply the open groups in paint order.
+	mut stack := []int{}
+	mut nested := false
+	for i in outer .. math.min(commands.len, end + svg_scope_search_limit) {
+		if layers[i] != layers[start] { return false }
+		if i == start {
+			mut opacity := 1.0
+			for opening in stack {
+				opacity *= commands[opening].visual_layer().opacity
+			}
+			if opacity != expected { return false }
+		}
+		match commands[i].kind {
+			'begin_css_effect_layer' {
+				layer := normal_opacity_paint_layer(&commands[i]) or { return false }
+				if !layer.svg_graphics_opacity { return false }
+				nested = nested || stack.len > 0
+				stack << i
+			}
+			'end_css_effect_layer' {
+				closing := commands[i].visual_layer_data or { return false }
+				if stack.len == 0 { return false }
+				opening := commands[stack.pop()].visual_layer()
+				if closing.kind != opening.kind || closing.scope_id != opening.scope_id {
+					return false
+				}
+				if stack.len == 0 {
+					return nested && i >= end
+				}
+			}
+			'draw_svg_path' {}
+			else { return false }
+		}
+	}
+	return false
+}
+
 // Return the original command boundary, including any folded scopes. This
 // keeps culling synchronized without copying the retained paint commands.
 fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start int) int {
 	if start < 0 || start >= commands.len || layers.len != commands.len { return start }
 	mut opacity := 1.0
-	// The first child of a multi-paint SVG layer may itself be a scope.
-	// Check the cumulative alpha carried by its leaves against both layers.
-	nested := start > 0 && commands[start].kind == 'begin_css_effect_layer'
-		&& commands[start - 1].kind == 'begin_css_effect_layer'
-	if nested || (commands[start].kind == 'draw_svg_path' && commands[start].group_opacity != 1) {
-		if start == 0 || layers[start - 1] != layers[start] { return start }
+	if commands[start].kind == 'draw_svg_path' && commands[start].group_opacity != 1 {
+		// A path can begin a run immediately inside a group or resume its
+		// parent after a nested group. Verify this alpha before accepting it.
+		if start == 0 || layers[start - 1] != layers[start]
+			|| commands[start - 1].kind !in ['begin_css_effect_layer', 'end_css_effect_layer'] {
+			return start
+		}
+		opacity = commands[start].group_opacity
+		if !(opacity > 0 && opacity < 1) { return start }
+	} else if start > 0 && commands[start].kind == 'begin_css_effect_layer'
+		&& commands[start - 1].kind == 'begin_css_effect_layer' {
+		if layers[start - 1] != layers[start] { return start }
 		layer := normal_opacity_paint_layer(&commands[start - 1]) or { return start }
 		if !layer.svg_graphics_opacity { return start }
 		opacity = layer.opacity
@@ -150,14 +233,10 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 		count++
 	}
 	if count == 0 { return start }
-	// A multi-paint surface applies its opacity once after all fills resolve.
+	// Even an isolated stroke between layer boundaries needs the group's
+	// sample grid. Its opacity stays on the open surface.
 	if opacity != 1 {
-		if end >= commands.len || layers[end] != layers[start]
-			|| commands[end].kind != 'end_css_effect_layer' { return start }
-		closing := commands[end].visual_layer_data or { return start }
-		if closing.kind != .css_effect || closing.scope_id != commands[start - 1].visual_layer().scope_id {
-			return start
-		}
+		return if chromium_svg_balanced_run(commands, layers, start, end, opacity) { end } else { start }
 	}
 	// An isolated gradient still needs the tile's sample grid and dither,
 	// including when an opacity surface separates it from the next stroke.
@@ -166,7 +245,7 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 	// applied before sample resolve, just like a multi-path batch.
 	if commands[first].clip_list != unsafe { nil }
 		&& commands[first].clip_list.items.any(it.corner_radii != layout.BoxRadii{}) { return end }
-	if count > 1 && (folded || has_stroke || opacity != 1) { return end }
+	if count > 1 && (folded || has_stroke) { return end }
 	if has_stroke && (commands[first].svg_data.non_scaling_stroke
 		|| chromium_svg_batch_has_both_paints(&commands[first])) { return end }
 	return start

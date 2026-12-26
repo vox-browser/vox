@@ -646,3 +646,82 @@ fn test_svg_batch_preserves_transformed_rounded_clips_and_stops_at_different_cor
 	assert chromium_svg_fill_run_end([first, stroke], [0, 1], 0) == 1
 	assert chromium_svg_fill_run_end([first, stroke], [0, 1], 1) == 2
 }
+
+fn test_svg_nested_non_scaling_stroke_splits_parent_without_consuming_opacity() {
+	mut document := html.parse_document('<!doctype html><svg width="34" height="34" viewBox="0 0 20 20">
+		<linearGradient id="g"><stop stop-color="gold"/><stop offset="1" stop-color="orange"/></linearGradient>
+		<g opacity=".6">
+			<path fill="url(#g)" d="M2 10L10 2L18 10Z"/>
+			<g opacity=".5"><path fill="none" stroke="url(#g)" vector-effect="non-scaling-stroke"
+				stroke-width="1.25" d="M2 10L10 2L18 10Z"/></g>
+			<path fill="none" stroke="#345" stroke-width="1.25" stroke-dasharray="2.3 1.2"
+				d="M2 10L10 18L18 10Z"/>
+		</g></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut paths := 0
+	for i, command in commands {
+		end := chromium_svg_fill_run_end(commands, plan.command_layers, i)
+		if command.kind != 'draw_svg_path' {
+			assert end == i
+			continue
+		}
+		paths++
+		assert end == i + 1
+		if paths == 2 {
+			assert command.svg_data.non_scaling_stroke
+			assert command.group_opacity == commands[i - 3].visual_layer().opacity * 0.5
+		} else if paths == 3 {
+			assert command.svg_data.stroke_dasharray.len == 2
+			assert !command.svg_data.has_gradient_stroke()
+		}
+	}
+	assert paths == 3
+}
+
+fn test_nested_svg_batches_require_balanced_scopes_on_one_raster_layer() {
+	outer := &layout.PaintVisualLayer{
+		kind: .css_effect
+		scope_id: 1
+		opacity: 0.5
+		svg_graphics_opacity: true
+	}
+	inner := &layout.PaintVisualLayer{ ...*outer, scope_id: 2, opacity: 0.25 }
+	open := layout.PaintCommand{ kind: 'begin_css_effect_layer', visual_layer_data: outer }
+	close := layout.PaintCommand{ kind: 'end_css_effect_layer', visual_layer_data: outer }
+	begin := layout.PaintCommand{ ...open, visual_layer_data: inner }
+	end := layout.PaintCommand{ ...close, visual_layer_data: inner }
+	gradient := svg_gradient_group_test_command()
+	child := layout.PaintCommand{ ...gradient, opacity: 0.125, group_opacity: 0.125 }
+	commands := [open, begin, child, child, end, close]
+	layers := []int{len: commands.len, init: 1}
+	assert chromium_svg_fill_run_end(commands, layers, 2) == 4
+
+	// A third, single-paint group can fold into the inner run. Both
+	// enclosing surfaces still apply their opacity at their own ends.
+	third := &layout.PaintVisualLayer{ ...*outer, scope_id: 3 }
+	tint := layout.PaintCommand{ ...gradient, opacity: 0.0625, group_opacity: 0.0625 }
+	deep := [open, begin, child, layout.PaintCommand{ ...open, visual_layer_data: third },
+		tint, layout.PaintCommand{ ...close, visual_layer_data: third }, end, close]
+	assert chromium_svg_fill_run_end(deep, []int{len: deep.len}, 2) == 6
+
+	for i in [0, 1, 3, 4, 5] {
+		mut split := layers.clone()
+		split[i] = 2
+		assert chromium_svg_fill_run_end(commands, split, 2) == 2
+	}
+	wrong := layout.PaintCommand{ ...child, opacity: 0.1, group_opacity: 0.1 }
+	blend := &layout.PaintVisualLayer{ ...*outer, blend_mode: .multiply }
+	for invalid in [
+		[open, begin, child, child, close, end],
+		[open, begin, child, child, end, end],
+		[open, begin, wrong, wrong, end, close],
+		[layout.PaintCommand{ ...open, visual_layer_data: blend }, begin, child, child, end, close],
+	] {
+		assert chromium_svg_fill_run_end(invalid, layers, 2) == 2
+	}
+	assert chromium_svg_fill_run_end(commands[..5], layers[..5], 2) == 2
+}
