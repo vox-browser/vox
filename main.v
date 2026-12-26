@@ -6364,11 +6364,14 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		chromium_gradient_gpu_ancestor_clip_index(command)
 	} else { -1 }
 	mut gpu_rectangle_clip := -1
+	mut adjust_edges := false
 	mut glyph_rectangle_clip := ?[4]f32(none)
 	$if macos {
 		if app.ctx.native_rendering && app.page_zoom == 1 && app.document != unsafe { nil }
 			&& app.document.font_rendering_policy() == .chromium {
 			glyph_rectangle_clip = chromium_glyph_rectangle_clip(command)
+			adjust_edges = command.kind in ['fill_rect', 'draw_background_image', 'draw_replaced_image']
+				&& C.native_raster_device_pixel_ratio() == 1
 		}
 		gpu_rectangle_clip = app.document_rectangle_clip_index(command)
 		if gpu_rectangle_clip >= 0 {
@@ -6392,18 +6395,21 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			if app.ctx.native_rendering {
 				C.native_begin_clip()
 				if command.clip_list != unsafe { nil } && command.clip_list.items.len > 0 {
-					for clip_index, clip in command.clip_list.items {
-						if glyph_rectangle_clip != none && chromium_transferable_glyph_clip(clip) { continue }
+					for clip_index, original in command.clip_list.items {
+						if glyph_rectangle_clip != none && chromium_transferable_glyph_clip(original) { continue }
 						if app.chromium_background_uses_local_origin
-							&& chromium_coincident_image_clip(command, clip) { continue }
+							&& chromium_coincident_image_clip(command, original) { continue }
 						if document_rectangle_clip_dedup && app.document != unsafe { nil }
 							&& app.document.font_rendering_policy() == .chromium
 							&& chromium_duplicate_rectangle_clip(command, clip_index) {
-							eprintln('VOX_RECTANGLE_CLIP_DEDUP index=${clip_index} rect=${clip.rect}')
+							eprintln('VOX_RECTANGLE_CLIP_DEDUP index=${clip_index} rect=${original.rect}')
 							continue
 						}
 						if clip_index == gpu_image_ancestor_clip || clip_index == gpu_gradient_ancestor_clip
 							|| (gpu_rectangle_clip >= 0 && chromium_rectangle_clip_contains(command, clip_index)) { continue }
+						clip := if adjust_edges {
+							chromium_background_edge_clip(command, original, clip_index)
+						} else { original }
 						if clip.is_svg_mask || clip.is_svg_content_mask {
 							app.prepare_native_svg_layer_mask(clip, page_x, page_y, f32(scroll_y), true)
 						} else if clip.is_path {
@@ -7338,7 +7344,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			}
 			// Border-trimmed destinations keep the generic tile walk. Blink snaps
 			// in its paint-offset space, so resolve a translated command there.
-			snap_offset := chromium_background_snap_offset(matrix, app.chromium_background_uses_local_origin)
+			local_snap := app.chromium_background_uses_local_origin
+				|| (adjust_edges && gpu_bitmap_tiles && pattern_flags == 0 && image_bounds == clip
+					&& chromium_translated_background_box(command))
+			snap_offset := chromium_background_snap_offset(matrix, local_snap)
 			mut chromium_single_tile := ?ChromiumSingleTileBackground(none)
 			if gpu_bitmap_tiles && pattern_flags == 0 && image_bounds == clip
 				&& matrix[0] == 1 && matrix[1] == 0 && matrix[2] == 0 && matrix[3] == 1 {
@@ -7456,7 +7465,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					.translated(painting.Point{-snap_offset.x, -snap_offset.y})
 				$if macos {
 					device_clip := chromium_image_device_clip(destination, snapped_clip, matrix,
-						app.chromium_background_uses_local_origin, tile_clip_radii.any(it != 0))
+						local_snap, tile_clip_radii.any(it != 0))
 					local := chromium_background_local_origin(destination, source, device_clip, matrix, image.width, image.height,
 						app.chromium_background_uses_local_origin)
 					if scaling_mode != .nearest_neighbor && !command.apply_force_dark_to_image {
@@ -8183,6 +8192,8 @@ fn (mut app BrowserApp) draw() {
 						if shared_svg_end > command_index { continue }
 					}
 					if !gpu_leaf && command.kind == 'fill_rect' {
+						shared_svg_end = app.draw_chromium_clipped_image_pair(command_index, page_y, window.height)
+						if shared_svg_end > command_index { continue }
 						shared_svg_end = app.draw_solid_border_group(command_index, page_y)
 						if shared_svg_end > command_index { continue }
 					}

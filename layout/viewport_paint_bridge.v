@@ -2092,6 +2092,14 @@ fn compatibility_clip_path_kind(kind painting.ClipPathSegmentKind) f32 {
 	}
 }
 
+// Use the same tangent points as rounded masks when replay needs the
+// individual straight edges of an overflow clip.
+pub fn compatibility_rounded_clip_path(rect painting.Rect, radii BoxRadii) []f32 {
+	mut segments := []painting.ClipPathSegment{cap: 10}
+	append_rounded_mask_rect(mut segments, rect, rect, normalize_box_radii(radii, rect.width, rect.height))
+	return compatibility_pack_clip_path_segments(painting.ClipPathVisualData{segments: segments})
+}
+
 pub fn compatibility_pack_clip_path_segments(clip painting.ClipPathVisualData) []f32 {
 	mut segments := clip.segments.clone()
 	if segments.len == 0 {
