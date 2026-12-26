@@ -632,7 +632,7 @@ fn chromium_record_picture_clip_states(result &DocumentLayoutResult, commands []
 		for cursor > 0 && cursor != stop {
 			node := result.visual_context_tree.nodes[cursor]
 			if node.data is painting.ClipVisualData {
-				if node.data.corner_radii != painting.CornerRadii{} {
+				if node.data.corner_radii != painting.CornerRadii{} || node.data.layout_radii_override != none {
 					plan.layers[layer].picture_local_rounded_clip = true
 				}
 			}

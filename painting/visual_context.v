@@ -26,6 +26,9 @@ pub:
 	device_pixel_scale f64 = 1.0
 	// SVG viewport clips retain their fractional layout edges.
 	layout_rect_override ?Rect
+	// Chromium paint keeps fractional layout radii even when the clip
+	// edges and the integer hit-test geometry snap to device pixels.
+	layout_radii_override ?&BorderRadiiData
 	// Retain edge fractions so a sticky translation can precede snapping.
 	snap_top_residual f64
 	snap_bottom_residual f64

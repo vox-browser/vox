@@ -36,9 +36,13 @@ fn test_rounded_image_picture_clips_follow_metadata_paint_order() {
 
 fn test_picture_clip_state_resets_when_the_layer_plan_is_reused() {
 	mut plan := ChromiumRasterLayerPlan{}
-	for name in ['pikabu-picture-local-image-clip', 'pikabu-hoisted-image-clip',
+	for pass_index, name in ['pikabu-picture-local-image-clip', 'pikabu-hoisted-image-clip',
 		'pikabu-picture-local-image-clip'] {
-		markup := os.read_file('${@DIR}/../Tests/Browser/Brave/input/${name}.html')!
+		mut markup := os.read_file('${@DIR}/../Tests/Browser/Brave/input/${name}.html')!
+		if pass_index == 2 {
+			// A subpixel corner still clips the picture when every integer radius is zero.
+			markup = markup.replace('border-radius:12px', 'border-radius:0.5px')
+		}
 		mut document := html.parse_document(markup)
 		defer { document.finalize() }
 		document.set_font_rendering_policy(.chromium)
@@ -98,8 +102,17 @@ fn test_clip_metadata_preserves_existing_no_scroll_raster_geometry() {
 		assert plan.command_layers == baseline.command_layers
 		assert plan.layers.len == baseline.layers.len
 		for index, layer in plan.layers {
-			assert layer.bounds == baseline.layers[index].bounds
-			assert layer.command_indices == baseline.layers[index].command_indices
+			original := baseline.layers[index]
+			assert layer.command_indices == original.command_indices
+			assert layer.recorded_bounds == original.recorded_bounds
+			// Viewport culling encloses the promoted root-scrolled image in
+			// whole pixels. Its recorded geometry still has fractional edges.
+			if index > 0 && layer.command_indices.any(commands[it].kind == 'draw_replaced_image') {
+				assert original.bounds == LayoutRect{125, 429, 577.796875, 435.9375}
+				assert layer.bounds == LayoutRect{125, 429, 578, 436}
+			} else {
+				assert layer.bounds == original.bounds
+			}
 		}
 	}
 }

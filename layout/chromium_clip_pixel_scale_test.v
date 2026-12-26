@@ -4,7 +4,7 @@ import dom
 import html
 import painting
 
-fn test_clip_adapter_snaps_device_edges_and_radii_in_both_layout_spaces() {
+fn test_clip_adapter_snaps_device_edges_and_retains_chromium_paint_radii_in_both_layout_spaces() {
 	for policy in [dom.FontRenderingPolicy.libweb, .chromium] {
 		mut document := html.parse_document('<!doctype html><div id="box"></div>')
 		defer { document.finalize() }
@@ -27,6 +27,7 @@ fn test_clip_adapter_snaps_device_edges_and_radii_in_both_layout_spaces() {
 					assert clip.device_pixel_scale == 1
 					assert clip.rect == compatibility_rounded_int_rect(rect)
 					assert clip.corner_radii == compatibility_corner_radii(radii)
+					assert clip.layout_radii_override == none
 					continue
 				}
 				assert clip.device_pixel_scale == density / coordinate_scale
@@ -43,8 +44,8 @@ fn test_clip_adapter_snaps_device_edges_and_radii_in_both_layout_spaces() {
 					LayoutRect{10 * coordinate_scale, 20 * coordinate_scale,
 						101 * coordinate_scale, 31 * coordinate_scale}
 				}
-				assert compatibility_clip_layout_radii(clip).top_left.x ==
-					if density == 2 { 3.5 * coordinate_scale } else { 3 * coordinate_scale }
+				assert clip.corner_radii.top_left.horizontal == if density == 2 { 7 } else { 3 }
+				assert compatibility_clip_layout_radii(clip) == radii
 			}
 		}
 	}
@@ -88,4 +89,26 @@ fn test_overflow_paint_commands_retain_the_device_snapped_clip() {
 		assert [command.clip_x, command.clip_y, command.clip_width, command.clip_height] ==
 			if density == 2 { [10.5, 20.5, 100.5, 30.5] } else { [10.0, 20, 101, 31] }, 'density=${density}, actual=${command.clip_x},${command.clip_y},${command.clip_width},${command.clip_height}'
 	}
+}
+
+fn test_chromium_rounded_overflow_keeps_fractional_corners_on_the_display_list() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}
+		div{overflow:hidden;width:55px;height:55px;border-radius:50%}
+		</style><div><svg width="55" height="55"><path d="M0 0H55V55H0Z"/></svg></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 300, 150)
+	commands := display_list_commands(document.record_display_list() or { panic('display list') })
+	mut rounded := 0
+	for command in commands {
+		if command.kind != 'draw_svg_path' { continue }
+		assert command.clip_list != unsafe { nil }
+		for clip in command.clip_list.items {
+			if clip.corner_radii == BoxRadii{} { continue }
+			rounded++
+			assert clip.corner_radii.top_left == CornerRadius{27.5, 27.5}
+			assert clip.corner_radii.bottom_right == clip.corner_radii.top_left
+		}
+	}
+	assert rounded == 1
 }

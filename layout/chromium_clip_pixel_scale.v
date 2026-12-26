@@ -8,8 +8,12 @@ fn compatibility_clip_visual_data(box &BlockBox, rect LayoutRect, radii BoxRadii
 	scale := chromium_paint_pixel_scale(box.layout_handle)
 	mut snaps_svg_origin := false
 	mut precise_rect := ?painting.Rect(none)
+	mut precise_radii := ?&painting.BorderRadiiData(none)
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
+		if radii != BoxRadii{} && node.document().font_rendering_policy() == .chromium {
+			precise_radii = &painting.BorderRadiiData{ ...painting_border_radii_data_from_transport(radii) }
+		}
 		if is_svg_viewport_node(node) && node.document().font_rendering_policy() == .chromium {
 			if parent := node.parent() {
 				if parent.is_svg_box() || parent.is_svg_svg_box() {
@@ -26,6 +30,7 @@ fn compatibility_clip_visual_data(box &BlockBox, rect LayoutRect, radii BoxRadii
 	snapped := compatibility_rounded_int_rect(LayoutRect{rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale})
 	return painting.ClipVisualData{
 		layout_rect_override: precise_rect
+		layout_radii_override: precise_radii
 		snaps_svg_origin:     snaps_svg_origin
 		rect:                 snapped
 		snap_top_residual:    rect.y * scale - snapped.y
@@ -46,6 +51,14 @@ fn compatibility_clip_layout_rect(clip painting.ClipVisualData) LayoutRect {
 }
 
 fn compatibility_clip_layout_radii(clip painting.ClipVisualData) BoxRadii {
+	if r := clip.layout_radii_override {
+		return BoxRadii{
+			top_left: CornerRadius{r.top_left.horizontal, r.top_left.vertical}
+			top_right: CornerRadius{r.top_right.horizontal, r.top_right.vertical}
+			bottom_right: CornerRadius{r.bottom_right.horizontal, r.bottom_right.vertical}
+			bottom_left: CornerRadius{r.bottom_left.horizontal, r.bottom_left.vertical}
+		}
+	}
 	scale := clip.pixel_scale()
 	radii := clip.corner_radii
 	return BoxRadii{
