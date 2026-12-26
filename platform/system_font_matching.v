@@ -240,7 +240,7 @@ pub fn system_fallback_font(code_point u32, language string, base &Font) ?&Font 
 			if face := coretext_fallback(utf16_code_units(rune(code_point).str()), language,
 				system_font_matching_family(base.family), base.weight, base.italic, base.point_size)
 			{
-				result = &Font{
+				mut fallback := &Font{
 					family:                '${face.path}#${face.face_index}'
 					point_size:            base.point_size
 					shaping_ptem:          base.shaping_ptem
@@ -250,6 +250,21 @@ pub fn system_fallback_font(code_point u32, language string, base &Font) ?&Font 
 					font_rendering_policy: base.font_rendering_policy
 					system_face_override:  face
 				}
+				// CoreText returns a private UI face for system-ui. Reopening
+				// it by name loses the bitmap strike's size-specific advances.
+				// Use the installed document face for both shaping and replay.
+				if face.postscript_name == '.AppleColorEmojiUI' {
+					if emoji := resolve_system_font_face('Apple Color Emoji', base.weight,
+						base.italic, base.point_size) {
+						candidate := &Font{
+							...fallback
+							family: '${emoji.path}#${emoji.face_index}'
+							system_face_override: emoji
+						}
+						if candidate.contains_glyph(code_point) { fallback = candidate }
+					}
+				}
+				result = fallback
 			}
 		}
 	}
