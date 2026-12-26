@@ -67,3 +67,47 @@ fn test_gradient_fill_group_duplicates_single_stop_and_preserves_stop_alpha() {
 	assert data[3] == f32(128) / 255 && data[4] == 0
 	assert data[5] == data[0] && data[8] == data[3] && data[9] == 1
 }
+
+fn test_mixed_svg_fills_keep_one_multisample_pass_in_paint_order() {
+	gradient := svg_gradient_group_test_command()
+	solid := layout.PaintCommand{
+		kind: 'draw_svg_path'
+		color: '#fff'
+		svg_data: &layout.PaintSVGPathData{
+			path_data: gradient.svg_data.path_data
+			fill_opacity: 0.75
+		}
+	}
+	for pair in [[solid, gradient], [gradient, solid]] {
+		assert chromium_svg_gradient_run_end(pair, [2, 2], 0) == 2
+		assert chromium_svg_gradient_run_end(pair, [2, 3], 0) == 0
+	}
+	assert chromium_svg_gradient_run_end([solid, solid, gradient, solid, gradient],
+		[1, 1, 1, 1, 1], 0) == 5
+	// Pure solid runs keep their own stroke and opacity handling.
+	assert chromium_svg_gradient_run_end([solid, solid], [2, 2], 0) == 0
+	for barrier in [
+		layout.PaintCommand{ ...solid, stroke_color: '#eee', stroke_width: 1 },
+		layout.PaintCommand{ ...solid, color: '' },
+		layout.PaintCommand{ ...solid, opacity: 0.75 },
+		layout.PaintCommand{ ...solid, group_opacity: 0.75 },
+		layout.PaintCommand{ ...solid, has_clip: true, clip_width: 20, clip_height: 20 },
+		layout.PaintCommand{ kind: 'begin_css_filter_layer' },
+	] {
+		assert chromium_svg_gradient_run_end([gradient, barrier, solid], [2, 2, 2], 0) == 0
+		assert chromium_svg_gradient_run_end([solid, gradient, barrier], [2, 2, 2], 0) == 2
+	}
+}
+
+fn test_svg_gradient_batch_keeps_stop_storage_across_multiple_descriptors() {
+	gradient := svg_gradient_group_test_command()
+	mut buffers := [][]f32{}
+	first := chromium_svg_gradient_path(&gradient, mut buffers) or { panic('missing gradient') }
+	assert first.gradient == 1 && first.stop_count == 2
+	for _ in 0 .. 16 {
+		_ = chromium_svg_gradient_path(&gradient, mut buffers) or { panic('missing gradient') }
+	}
+	assert buffers.len == 17
+	assert voidptr(first.stops) == buffers[0].data
+	assert buffers[0][0] == 1 && buffers[0][1] == 0 && buffers[0][9] == 1
+}

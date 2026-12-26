@@ -124,7 +124,7 @@ fn chromium_svg_solid_paint_alpha(command &layout.PaintCommand, stroke bool, byt
 fn (mut app BrowserApp) draw_chromium_svg_solid_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
 	end := chromium_svg_solid_run_end(commands, layers, start)
-	return app.draw_chromium_svg_solid_run(commands, start, end, page_x, page_y, 1)
+	return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1)
 }
 
 // One paint can carry the scope's opacity without quantizing an intermediate image.
@@ -173,12 +173,12 @@ fn chromium_svg_folded_opacity(commands []layout.PaintCommand, layers []int, sta
 fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
 	opacity := chromium_svg_folded_opacity(commands, layers, start) or { return start }
-	drawn := app.draw_chromium_svg_solid_run(commands, start + 1, start + 2,
+	drawn := app.draw_chromium_svg_run(commands, start + 1, start + 2,
 		page_x, page_y, opacity)
 	return if drawn == start + 2 { start + 3 } else { start }
 }
 
-fn chromium_svg_solid_run_viewport(commands []layout.PaintCommand, start int,
+fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	end int) ?layout.LayoutRect {
 	if start < 0 || end <= start || end > commands.len { return none }
 	mut left := math.inf(1)
@@ -209,7 +209,7 @@ fn chromium_svg_solid_run_viewport(commands []layout.PaintCommand, start int,
 	return layout.LayoutRect{left, top, right - left, bottom - top}
 }
 
-fn (mut app BrowserApp) draw_chromium_svg_solid_run(commands []layout.PaintCommand,
+fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 	start int, end int, page_x f32, page_y f32, opacity f64) int {
 	$if macos {
 		if !app.ctx.native_rendering || app.page_zoom != 1 || app.document == unsafe { nil }
@@ -217,12 +217,19 @@ fn (mut app BrowserApp) draw_chromium_svg_solid_run(commands []layout.PaintComma
 			return start
 		}
 		if end == start { return start }
-		viewport := chromium_svg_solid_run_viewport(commands, start, end) or { return start }
+		viewport := chromium_svg_run_viewport(commands, start, end) or { return start }
 		if viewport.width <= 0 || viewport.height <= 0 { return end }
 		mut paths := []C.VoxGraphitePath{cap: end - start}
+		// Keep the gradient stop buffers alive until the native batch returns.
+		mut stop_storage := [][]f32{}
 		for index in start .. end {
 			command := &commands[index]
 			data := command.svg_data
+			if data.svg_gradient_data != none {
+				gradient := chromium_svg_gradient_path(command, mut stop_storage) or { return start }
+				paths << gradient
+				continue
+			}
 			matrix := multiply_paint_transforms(command.transform, data.path_transform)
 			stroke := command.color == ''
 			color := if stroke {

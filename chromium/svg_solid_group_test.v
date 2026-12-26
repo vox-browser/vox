@@ -21,7 +21,7 @@ fn test_downscaled_svg_batch_viewport_keeps_the_last_covered_pixel_row() {
 	command := scaled_svg_viewport_command()
 	bounds := chromium_msaa_trigger_rect(&command) or { panic('bounds') }
 	assert bounds.y + bounds.height > 435.25 && bounds.y + bounds.height < 435.5
-	viewport := chromium_svg_solid_run_viewport([command, command], 0, 2) or { panic('viewport') }
+	viewport := chromium_svg_run_viewport([command, command], 0, 2) or { panic('viewport') }
 	assert viewport.y == 432 && viewport.y + viewport.height == 436
 	assert viewport.x == 32 && viewport.x + viewport.width == 50
 }
@@ -35,9 +35,9 @@ fn test_svg_batch_enclosure_preserves_fractional_author_clip_boundaries() {
 		clip_width:  10.5
 		clip_height: 2.375
 	}
-	viewport := chromium_svg_solid_run_viewport([command, command], 0, 2) or { panic('viewport') }
+	viewport := chromium_svg_run_viewport([command, command], 0, 2) or { panic('viewport') }
 	assert viewport == layout.LayoutRect{33.25, 432.875, 10.5, 2.375}
-	assert chromium_svg_solid_run_viewport([], 0, 0) == none
+	assert chromium_svg_run_viewport([], 0, 0) == none
 }
 
 fn svg_solid_group_test_command() layout.PaintCommand {
