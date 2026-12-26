@@ -541,11 +541,12 @@ mut:
 // API above predates that model and returns BlockBox values, but the renderer
 // must not use it: copying a BlockBox also copies its descendant arrays and made
 // display-list construction quadratic on large documents. These entries retain
-// the source box identity and carry only the accumulated opacity that upstream
-// derives from the enclosing visual contexts.
+// the source box identity and carry cumulative opacity and text paint offsets
+// from the enclosing visual contexts.
 struct PaintOrderEntry {
-	box     &BlockBox
-	opacity f64
+	box         &BlockBox
+	opacity     f64
+	text_offset painting.Point
 }
 
 struct PaintOrderReferenceBuckets {
@@ -610,7 +611,7 @@ pub fn (b &BlockBox) paint_order() []BlockBox {
 
 fn (b &BlockBox) paint_order_entries() []PaintOrderEntry {
 	mut order := []PaintOrderEntry{}
-	b.collect_stacking_context_references(mut order, 1.0)
+	b.collect_stacking_context_references(mut order, 1.0, painting.Point{})
 	return order
 }
 
@@ -646,35 +647,40 @@ fn (b &BlockBox) collect_paint_reference_buckets(mut buckets PaintOrderReference
 	}
 }
 
-fn (b &BlockBox) collect_stacking_context_references(mut order []PaintOrderEntry, inherited_opacity f64) {
+fn (b &BlockBox) collect_stacking_context_references(mut order []PaintOrderEntry,
+	inherited_opacity f64, inherited_offset painting.Point) {
+	text_offset := chromium_text_paint_offset(b, inherited_offset)
 	effective_opacity := inherited_opacity * b.opacity
 	order << PaintOrderEntry{
 		box: unsafe { b }
 		opacity: effective_opacity
+		text_offset: text_offset
 	}
 	mut buckets := PaintOrderReferenceBuckets{}
 	b.collect_paint_reference_buckets(mut buckets, false)
 	for context in stable_sort_box_references_by_z(buckets.negative) {
-		context.collect_stacking_context_references(mut order, effective_opacity)
+		context.collect_stacking_context_references(mut order, effective_opacity, text_offset)
 	}
 	for box in buckets.normal {
 		order << PaintOrderEntry{
 			box: unsafe { box }
 			opacity: effective_opacity * box.opacity * non_stacking_svg_ancestor_opacity(box)
+			text_offset: text_offset
 		}
 	}
 	for box in buckets.zero {
 		if box.stacking_context {
-			box.collect_stacking_context_references(mut order, effective_opacity)
+			box.collect_stacking_context_references(mut order, effective_opacity, text_offset)
 		} else {
 			order << PaintOrderEntry{
 				box: unsafe { box }
 				opacity: effective_opacity * box.opacity * non_stacking_svg_ancestor_opacity(box)
+				text_offset: text_offset
 			}
 		}
 	}
 	for context in stable_sort_box_references_by_z(buckets.positive) {
-		context.collect_stacking_context_references(mut order, effective_opacity)
+		context.collect_stacking_context_references(mut order, effective_opacity, text_offset)
 	}
 }
 
@@ -2767,9 +2773,17 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 			}
 			set_force_dark_role_for_range(mut commands, marker_start, commands.len, .list_symbol)
 		}
+		// Adjust only the recorded text. Hit testing and retained layout keep
+		// the original fractional geometry, including on subsequent repaints.
+		mut lines := unsafe { box.lines }
+		if lines.len > 0 && !entry.text_offset.is_zero() {
+			if shifted := rebase_retained_inline_lines(lines, entry.text_offset.x, entry.text_offset.y) {
+				lines = unsafe { shifted }
+			}
+		}
 		mut inline_outlines := [][]PaintCommand{}
-		for line_index in 0 .. box.lines.len {
-			line := unsafe { &box.lines[line_index] }
+		for line_index in 0 .. lines.len {
+			line := unsafe { &lines[line_index] }
 			fragment_commands := if line.box_decorations.len > 0 {
 				mut decorated := line.box_decorations.clone()
 				decorated << line.fragments
@@ -2780,13 +2794,13 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 			commands << fragment_commands.decorations
 			if fragment_commands.outlines.len > 0 {
 				if inline_outlines.len == 0 {
-					inline_outlines = [][]PaintCommand{len: box.lines.len}
+					inline_outlines = [][]PaintCommand{len: lines.len}
 				}
 				inline_outlines[line_index] = fragment_commands.outlines
 			}
 		}
-		for line_index in 0 .. box.lines.len {
-			line := unsafe { &box.lines[line_index] }
+		for line_index in 0 .. lines.len {
+			line := unsafe { &lines[line_index] }
 			// Inline outlines and glyphs retain their per-line order after every
 			// line's border phase has completed. This keeps a following line's
 			// border from covering the previous line's outline at overlaps.

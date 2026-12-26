@@ -3836,11 +3836,10 @@ fn viewport_reconcile_retained_paint_cache(mut result DocumentLayoutResult,
 		result.paint_phase_entry_valid.clear()
 		return
 	}
-	// Cached commands contain cumulative opacity. A fading context must repaint
-	// its descendants too, while unrelated boxes retain paths, glyphs and images.
+	// Cached commands include both inherited opacity and text placement.
 	for index, entry in paint_order {
-		if entry.opacity == result.paint_order[index].opacity
-			|| !result.paint_phase_entry_valid[index] { continue }
+		if !result.paint_phase_entry_valid[index] || (entry.opacity == result.paint_order[index].opacity
+			&& entry.text_offset == result.paint_order[index].text_offset) { continue }
 		for phase in 0 .. compatibility_paint_phase_count {
 			bucket := index * compatibility_paint_phase_count + phase
 			result.paint_phase_command_count -= result.paint_phase_commands[bucket].len

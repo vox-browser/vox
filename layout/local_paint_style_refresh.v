@@ -219,7 +219,8 @@ fn refresh_paint_order_opacities(mut result DocumentLayoutResult, in_scratch boo
 	mut same_order := fresh.len == result.paint_order.len
 	if same_order {
 		for index, current in fresh {
-			if voidptr(current.box) != voidptr(result.paint_order[index].box) {
+			if voidptr(current.box) != voidptr(result.paint_order[index].box)
+				|| current.text_offset != result.paint_order[index].text_offset {
 				same_order = false
 				break
 			}
