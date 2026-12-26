@@ -206,6 +206,7 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 	// fragments retain their own node and glyph references, so the temporary
 	// outer item buffer has no owner after this formatting run completes.
 	defer {
+		unsafe { iterator.empty_middle_inlines.free() }
 		iterator.release_item_vectors()
 		item_buffers.finish()
 	}
@@ -231,8 +232,14 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 	mut absolute_boxes := []&Box{}
 	mut vertical_float_clearance := CSSPixels.new(0)
 	mut previous_text_item_allows_overflow_break_after := false
+	mut empty_index := 0
 
 	for {
+		for empty_index < iterator.empty_middle_inlines.len
+			&& iterator.empty_middle_inlines[empty_index].before_item == iterator.next_item_index {
+			line_builder.include_empty_middle_inline(iterator.empty_middle_inlines[empty_index].node)
+			empty_index++
+		}
 		mut item := iterator.next() or { break }
 		if wrap_break_index < wrap_breaks.len
 			&& iterator.next_item_index - 1 == wrap_breaks[wrap_break_index] {

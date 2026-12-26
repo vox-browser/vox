@@ -4,6 +4,45 @@ import css
 import html
 import platform
 
+fn test_chromium_empty_middle_inline_contributes_to_an_existing_line_only() {
+	mut document := html.parse_document('<!doctype html><style>
+		body { margin:0; font:15px/20px Arial }
+		span { vertical-align:middle; line-height:32px }
+	</style><div id="after">A<span></span><br>B</div>
+	<div id="before"><span></span>A</div>
+	<div id="reference">A<span>&#8203;</span></div>
+	<div id="alone"><span></span></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	mut lines := map[string]&UsedValues{}
+	mut pending := [result.root]
+	for pending.len > 0 {
+		node := pending.pop()
+		pending << node.children()
+		source := node.dom_node() or { continue }
+		element := source.as_element() or { continue }
+		id := element.get_attribute_value('id')
+		if id == '' { continue }
+		styled := node.as_node_with_style() or { panic('missing style') }
+		lines[id] = result.used_values_for(styled) or { panic('missing used values') }
+	}
+	reference := lines['reference'] or { panic('missing reference') }
+	assert reference.line_boxes[0].height() == CSSPixels.new(32)
+	for id in ['before', 'after'] {
+		used := lines[id] or { panic('missing line') }
+		line := used.line_boxes[0]
+		assert line.height() == reference.line_boxes[0].height(), id
+		assert line.baseline() == reference.line_boxes[0].baseline(), id
+		assert line.width() == reference.line_boxes[0].width(), id
+		assert line.fragments_.len == 1, id
+	}
+	after := lines['after'] or { panic('missing second line') }
+	assert after.line_boxes[1].height() == CSSPixels.new(20)
+	alone := lines['alone'] or { panic('missing empty block') }
+	assert alone.content_height() == CSSPixels.new(0)
+}
+
 fn test_chromium_middle_alignment_retains_odd_subpixels_in_the_box_height() {
 	mut document := html.parse_document('<!doctype html><div></div>')
 	defer { document.finalize() }

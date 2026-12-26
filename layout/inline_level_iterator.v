@@ -300,6 +300,13 @@ struct IntrinsicTextShapeCacheEntry {
 	trailing_whitespace platform.TrailingWhitespace
 }
 
+// An empty inline has no glyphs or break opportunities. Keep its position
+// between items so it can still affect the height of a nonempty line.
+struct EmptyMiddleInline {
+	before_item int
+	node        &Node
+}
+
 // InlineLevelIterator is pre-generated exactly like LibWeb's iterator: next()
 // and lookahead are O(1), while tabs retain the accumulated width at the point
 // they are shaped.
@@ -322,6 +329,7 @@ mut:
 	box_model_node_stack           []&NodeWithStyleAndBoxModelMetrics
 	item_storage_                  &platform.Arena = unsafe { nil }
 	items                          []InlineLevelItem
+	empty_middle_inlines           []EmptyMiddleInline
 	next_item_index                int
 	accumulated_width_for_tabs     CSSPixels
 	previous_chunk_can_break_after bool
@@ -845,6 +853,13 @@ fn (mut iterator InlineLevelIterator) generate_next_item() ?InlineLevelItem {
 		}
 		if !current.is_box() {
 			if current.is_inline_node() && current.child_count() == 0 {
+				if current.computed_values().vertical_align() == .middle
+					&& current.computed_values().vertical_align_length_percentage() == none
+					&& iterator.containing_block.computed_values().writing_mode() == .horizontal_tb
+					&& current.document().font_rendering_policy() == .chromium
+					&& !current.document().in_quirks_mode() && !current.document().in_limited_quirks_mode() {
+					iterator.empty_middle_inlines << EmptyMiddleInline{iterator.items.len, current}
+				}
 				iterator.transfer_skipped_inline_metrics_to_previous_item()
 			}
 			iterator.skip_to_next()

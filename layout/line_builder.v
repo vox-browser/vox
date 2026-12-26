@@ -40,6 +40,8 @@ mut:
 	available_width                  AvailableSize = AvailableSize.make_indefinite()
 	current_block_offset             CSSPixels
 	max_height_on_current_line       CSSPixels
+	empty_middle_ascent              CSSPixels
+	empty_middle_descent             CSSPixels
 	unbreakable_run_width_interrupted_by_float CSSPixels
 	text_indent                      CSSPixels
 	text_indent_hanging              bool
@@ -280,6 +282,8 @@ fn (mut builder LineBuilder) begin_new_line(increment_y bool, is_first_break_in_
 	mut line_box := builder.ensure_last_line_box()
 	line_box.original_available_width_ = builder.available_width_for_current_line
 	builder.max_height_on_current_line = CSSPixels.new(0)
+	builder.empty_middle_ascent = CSSPixels.new(0)
+	builder.empty_middle_descent = CSSPixels.new(0)
 	builder.last_line_needs_update = true
 	builder.should_advance_to_last_line_box_block_end = false
 	mut should_indent := builder.containing_block_used_values.line_boxes.len <= 1
@@ -647,6 +651,18 @@ fn (builder &LineBuilder) chromium_middle_baseline_shift(fragment &LineBoxFragme
 	return shift
 }
 
+fn (mut builder LineBuilder) include_empty_middle_inline(node &Node) {
+	if builder.intrinsic_width_only { return }
+	parent := node.parent() or { return }
+	metrics := line_relative_font_metrics_for_node(parent, builder.writing_mode)
+	height := node.computed_values().line_height()
+	top := middle_alignment_offset(node, CSSPixels.new(0), CSSPixels.new(0), height,
+		metrics.x_height)
+	builder.empty_middle_ascent = css_pixels_max(builder.empty_middle_ascent, CSSPixels.new(0).minus(top))
+	builder.empty_middle_descent = css_pixels_max(builder.empty_middle_descent, height.plus(top))
+	builder.last_line_needs_update = true
+}
+
 pub fn (mut builder LineBuilder) update_last_line() {
 	builder.update_last_line_geometry(true)
 }
@@ -734,6 +750,9 @@ fn (mut builder LineBuilder) update_last_line_geometry(finalize_positions bool) 
 		font_baseline_for_line_height(container_font_metrics, strut_height)
 	}
 	mut line_box_baseline := strut_baseline
+	if builder.empty_middle_ascent.raw_value() > 0 {
+		line_box_baseline = css_pixels_max(line_box_baseline, builder.empty_middle_ascent)
+	}
 	// Blink always places the root inline box's strut on the line's baseline, so
 	// a protruding aligned box grows the line box and the next line follows it.
 	mut should_align_strut_to_line_box_baseline :=
@@ -835,6 +854,10 @@ fn (mut builder LineBuilder) update_last_line_geometry(finalize_positions bool) 
 		builder.current_block_offset.plus(line_box_baseline).plus(strut_height.minus(strut_baseline))
 	} else {
 		builder.current_block_offset.plus(strut_height)
+	}
+	if builder.empty_middle_ascent.raw_value() > 0 {
+		lowermost_box_bottom = css_pixels_max(lowermost_box_bottom,
+			builder.current_block_offset.plus(line_box_baseline).plus(builder.empty_middle_descent))
 	}
 	mut first_unshifted_text_baseline := ?CSSPixels(none)
 	mut aligned_subtrees := []LineRelativeAlignedSubtree{}
