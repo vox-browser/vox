@@ -2006,8 +2006,10 @@ int native_draw_svg_path_batch(const VoxGraphitePath *paths, int count,
     const float parent[9]={matrix[0]*sx,matrix[2]*sx,(matrix[4]-geometry[0])*sx,
         matrix[1]*sy,matrix[3]*sy,(matrix[5]-geometry[1])*sy,0,0,1};
     const float viewport[4]={x,y,width,height};
-    extern int vox_draw_document_svg_pixels(uint8_t*,int,int,int,int,VoxGraphitePath*,int,float*,float*,float*);
-    int drawn=vox_draw_document_svg_pixels(pixels,w,h,w*4,backdrop,(VoxGraphitePath*)paths,count,(float*)parent,(float*)viewport,(float*)rounded_clip);
+    extern int vox_draw_document_svg_pixels(uint8_t*,int,int,int,int,int,int,VoxGraphitePath*,int,float*,float*,float*);
+    int drawn=vox_draw_document_svg_pixels(pixels,w,h,w*4,backdrop,
+        (int)lround((geometry[0]-page_x)*scale),(int)lround((geometry[1]-page_y+scroll_y)*scale),
+        (VoxGraphitePath*)paths,count,(float*)parent,(float*)viewport,(float*)rounded_clip);
     if(drawn)drawn=native_text_raster_finish_in_space(pixels,geometry[0],geometry[1],w,h,
         geometry[5],geometry[6],canvas_height,backdrop,p3,NO);
     free(pixels);return drawn;

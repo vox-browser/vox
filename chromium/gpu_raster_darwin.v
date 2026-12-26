@@ -643,7 +643,8 @@ fn draw_document_path_pixels(pixels &u8, width i32, height i32, pitch i32, backd
 // boundary supplies only destination pixels and retained descriptors.
 @[export: 'vox_draw_document_svg_pixels']
 fn draw_document_svg_pixels(pixels &u8, width i32, height i32, pitch i32, backdrop i32,
-	paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, rounded_clip &f32) i32 {
+	first_x i32, first_y i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32,
+	rounded_clip &f32) i32 {
 	// Deferred pictures and chrome can call outside the frame replay arena.
 	// All raster work is synchronous; only the caller-owned pixels survive.
 	work := platform.begin_thread_scratch('native raster callback')
@@ -658,11 +659,13 @@ fn draw_document_svg_pixels(pixels &u8, width i32, height i32, pitch i32, backdr
 		swap_document_raster_channels(pixels, width, height, pitch)
 		return 1
 	}
-	result := ggshape.draw_svg_image(pixels, width, height, pitch, (if backdrop != 0 {
-		i32(1)
-	} else {
-		i32(0)
-	}) | 2 | 4, draws, count, parent, viewport, rounded_clip)
+	flags := (if backdrop != 0 { i32(1) } else { i32(0) }) | 2 | 4
+	mut result := draw_document_svg_tiles(pixels, width, height, pitch, flags, first_x, first_y,
+		draws, count, parent, viewport, rounded_clip)
+	if result == 0 {
+		result = ggshape.draw_svg_image(pixels, width, height, pitch, flags, draws, count, parent,
+			viewport, rounded_clip)
+	}
 	swap_document_raster_channels(pixels, width, height, pitch)
 	return result
 }

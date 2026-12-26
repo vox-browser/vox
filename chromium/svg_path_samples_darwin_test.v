@@ -1,6 +1,7 @@
 // vtest build: macos
 module main
 
+import html
 import stbi
 import layout
 import ggshape
@@ -119,4 +120,81 @@ fn test_filled_oval_does_not_request_an_msaa_pass() {
 	mut multiple := path.svg_data.path_data.clone()
 	multiple << path.svg_data.path_data
 	assert chromium_msaa_triggers([layout.PaintCommand{ ...path, svg_data: &layout.PaintSVGPathData{ path_data: multiple } }]).len == 1
+}
+
+fn test_svg_batch_uses_page_grid_for_sparse_chunks_and_local_grid_for_composited_content() {
+	root := chromium_raster_grid([], 1440, 900, 1440, 900, 0, 0, 1)
+	local := DocumentGeometryGrid{width: 128, height: 128, columns: 1, rows: 1, origin_x: 680}
+	grid := svg_batch_raster_grid(local, root, &layout.ChromiumRasterLayer{})
+	assert grid.width == 1472 && grid.height == 256 && grid.columns == 1 && grid.rows == 4
+	assert grid.origin_x == 0 && grid.origin_y == 0
+	for layer in [
+		layout.ChromiumRasterLayer{composited_contents: true},
+		layout.ChromiumRasterLayer{scroll_contents: true},
+		layout.ChromiumRasterLayer{legacy_raster: true},
+	] {
+		assert svg_batch_raster_grid(local, root, &layer) == local
+	}
+	assert svg_batch_raster_grid(local, ChromiumRasterGrid{}, &layout.ChromiumRasterLayer{}) == local
+}
+
+fn test_svg_batch_preserves_dashed_curve_samples_on_the_document_tile() {
+	old := document_svg_grid
+	defer { document_svg_grid = old }
+	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}</style>
+		<svg style="position:absolute;left:680.546875px;top:405.625px;width:34px;height:34px" viewBox="0 0 20 20">
+		<path d="M2 10C2 0 18 0 18 10L10 18Z" fill="red" stroke="#345"
+			stroke-width=".75" stroke-dasharray="2 1"/></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 1440, 900)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+		.filter(it.kind == 'draw_svg_path')
+	assert commands.len == 1
+	mut paths := []C.VoxGraphitePath{}
+	mut stops := [][]f32{}
+	mut colors := PaintColorCache{}
+	assert colors.append_chromium_svg_paints(&commands[0], 1, mut paths, mut stops)
+	assert paths.len == 2
+	parent := [f32(1), 0, -678, 0, 1, -403, 0, 0, 1]!
+	viewport := [f32(680), 405, 35, 35]!
+	mut pixels := []u8{len: 40 * 40 * 4, init: 255}
+	assert draw_document_svg_tiles(pixels.data, 40, 40, 160, 7, 678, 403,
+		paths.data, 2, &parent[0], &viewport[0], unsafe { nil }) == 1
+	// Chromium's 34px viewBox stroke covers one sample at (701,434).
+	// Rendering on the cropped 40px surface instead loses that sample.
+	offset := ((434 - 403) * 40 + 701 - 678) * 4
+	assert pixels[offset..offset + 4] == [u8(213), 208, 204, 255]
+}
+
+fn test_svg_batch_crossing_tile_gutters_blends_each_pixel_once() {
+	old := document_svg_grid
+	defer { document_svg_grid = old }
+	document_svg_grid = DocumentGeometryGrid{
+		width: 64
+		height: 64
+		columns: 2
+		rows: 2
+		origin_x: 100
+		origin_y: 200
+	}
+	segments := [f32(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	parent := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	path := C.VoxGraphitePath{matrix: parent, segments: segments.data, segment_count: 5, alpha: 128}
+	viewport := [f32(1), 1, 10, 10]!
+	mut pixels := []u8{len: 12 * 56, init: 255}
+	assert draw_document_svg_tiles(pixels.data, 12, 12, 56, 7, 157, 257,
+		&path, 1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	for y in 0 .. 12 {
+		for x in 0 .. 14 {
+			i := y * 56 + x * 4
+			expected := if x in 1 .. 11 && y in 1 .. 11 { u8(127) } else { u8(255) }
+			assert pixels[i..i + 4] == [expected, expected, expected, 255]
+		}
+	}
 }

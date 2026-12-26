@@ -9,6 +9,7 @@ mut:
 	tile_width  int
 	tile_height int
 	columns     int
+	rows        int
 	cells       []int
 	// cells for the native renderer, which reads C ints: V's int is 64-bit
 	// under current V.
@@ -120,4 +121,5 @@ fn update_chromium_raster_grid(triggers []ChromiumMSAATrigger, viewport_width in
 	grid.tile_width = tile_width
 	grid.tile_height = tile_height
 	grid.columns = columns
+	grid.rows = rows
 }

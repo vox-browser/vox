@@ -572,6 +572,7 @@ fn (mut app BrowserApp) set_chromium_msaa_tiles() {
 	defer { stage.finish() }
 	$if macos {
 		document_geometry_grid = DocumentGeometryGrid{}
+		document_svg_grid = DocumentGeometryGrid{}
 		app.chromium_background_uses_local_origin = false
 		scale := C.native_raster_device_pixel_ratio()
 		layout_scale := if app.document != unsafe { nil } { app.document.layout_coordinate_scale() } else { 1.0 }
@@ -627,6 +628,7 @@ fn (app &BrowserApp) report_chromium_msaa_tiles() {
 fn (mut app BrowserApp) select_chromium_raster_layer(index int) {
 	$if macos {
 		document_geometry_grid = DocumentGeometryGrid{}
+		document_svg_grid = DocumentGeometryGrid{}
 		compositor_raster_phase = [2]f64{}
 		compositor_capture_bounds = none
 		if index < 0 || index >= app.chromium_raster_plan.layers.len
@@ -691,6 +693,9 @@ fn (mut app BrowserApp) select_chromium_raster_layer(index int) {
 			}
 			if grid.columns > 0 {
 				set_document_geometry_grid(grid, x, y, layer.bounds.height, scale, raster_index == 0)
+				root := chromium_root_capture_grid(app.chromium_raster_grids[0], app.viewport_width,
+					scale, app.document.layout_coordinate_scale(), chromium_root_capture_width)
+				document_svg_grid = svg_batch_raster_grid(document_geometry_grid, root, layer)
 				cell_pointer := if grid.native_cells.len > 0 {
 					&grid.native_cells[0]
 				} else {
