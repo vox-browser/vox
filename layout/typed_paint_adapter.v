@@ -3223,6 +3223,9 @@ fn painting_clip_path_from_canvas_path(path html.CanvasGfxPath,
 fn basic_shape_clip_path_for_box(node &Node, computed &css.ComputedValues,
 	border_rect LayoutRect) ?painting.ClipPathVisualData {
 	reference := computed.clip_path() or { return none }
+	if reference.is_url() && !node.is_svg_box() {
+		return html_svg_clip_path(node, computed, reference.url().url(), border_rect)
+	}
 	if !reference.is_basic_shape() {
 		return none
 	}
