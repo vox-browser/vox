@@ -3173,6 +3173,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	size_t blur = 0, outer_blur = 0;
 	int blurs = 0, pad = 0;
 	bool shadow = layer->operations[0].kind == 1;
+	bool inner_shadow = layer->operations[layer->operation_count - 1].kind == 1 && !shadow;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
 		int kind = layer->operations[i].kind;
 		if (kind == 0) {
@@ -3182,9 +3183,12 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 			if (!blurs) outer_blur = i;
 			blur = i;
 			blurs++;
-		} else if (i == 0 && shadow) {
-			pad = vox_document_shadow_padding(layer->operations, scale);
-			if (pad < 0) return 0;
+		} else if ((i == 0 && shadow) || (inner_shadow && i + 1 == layer->operation_count)) {
+			// A terminal shadow feeds one blur, optionally followed by color filters.
+			if (inner_shadow && (blurs != 1 || blur + 1 != i)) return 0;
+			int extra = vox_document_shadow_padding(layer->operations + i, scale);
+			if (extra < 0) return 0;
+			pad += extra;
 		} else if (kind != 2 && kind != 3) return 0;
 	}
 	if (!blurs && !(shadow && layer->operation_count == 1 && layer->operations[0].third > 0)) return 0;
@@ -3220,7 +3224,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	bottom += pad;
 	// Only the final resolve can be clipped to the canvas. A later blur
 	// can sample pixels spread past the edge by an earlier one.
-	if (blurs == 1 && !shadow) {
+	if (blurs == 1 && !shadow && !inner_shadow) {
 		left = MAX(0, left);
 		top = MAX(0, top);
 		right = MIN((int)width, right);
@@ -3239,7 +3243,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;
-	if (shadow || blurs > 1) {
+	if (shadow || inner_shadow || blurs > 1) {
 		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
 			output, w, h, bgra, layer->operations,
 			(int)layer->operation_count, (float)scale, pad,

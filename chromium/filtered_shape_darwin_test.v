@@ -356,3 +356,27 @@ fn test_chromium_drop_shadow_offsets_the_blurred_alpha_behind_the_source() {
 		assert pixels[i + 2] == 255 && pixels[i + 3] == 255
 	}
 }
+
+fn test_chromium_blur_softens_the_merged_shadow_and_foreground() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_spatial_css_filter_layer(16, 16)
+	C.native_add_css_filter_operation(0, 2, 0, 0, gg.Color{})
+	C.native_add_css_filter_operation(1, 4, 3, 1, gg.rgba(0, 0, 255, 128))
+	C.native_draw_rounded_rect_srgb(2, 3, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+	assert C.native_try_end_chromium_blur(0, 0, 0, 0, 0, 0) == 1
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// Chromium drop-shadow(4px 3px 1px rgba(0,0,255,.5)) blur(2px) over white.
+	for sample in [[7, 8, 200, 109, 164], [9, 9, 178, 155, 232], [10, 11, 202, 199, 253],
+		[2, 3, 255, 164, 164], [0, 0, 255, 249, 249]] {
+		p := (sample[1] * 16 + sample[0]) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(pixels[p + c]) - sample[c + 2]) <= 1, 'channel=${c} actual=${pixels[p + c]}'
+		}
+		assert pixels[p + 3] == 255
+	}
+}

@@ -288,3 +288,69 @@ fn test_drop_shadow_requires_an_isolated_rgba_output() {
 		2, 11, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
 	assert dst.all(it == 31)
 }
+
+fn test_blur_after_drop_shadow_samples_the_merged_bounds_across_tile_rows() {
+	// An asymmetric shadow moves the input center of the 7px blur.
+	src := split_blur_rectangle()
+	before := src.clone()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 7},
+		C.NativeCSSFilterOperation{kind: 1, first: 2, second: 3, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1},
+	]
+	mut dst := []u8{len: 124 * 112 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 124, 112, 0, ops.data, 2,
+		1, 30, 658, 169, 832, 256, 1, 3, dst.data) == 1
+	assert src == before
+	for sample in [[688, 199, 193, 208, 250], [700, 255, 168, 184, 232],
+		[704, 256, 176, 190, 232], [752, 233, 211, 147, 155], [720, 248, 142, 115, 170]] {
+		p := ((sample[1] - 169) * 124 + sample[0] - 658) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 2]) <= 1, 'y=${sample[1]} channel=${c} actual=${dst[p + c]}'
+		}
+		assert dst[p + 3] == 255
+	}
+}
+
+fn test_blur_after_sharp_drop_shadow_validates_padding_before_touching_output() {
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 3},
+		C.NativeCSSFilterOperation{kind: 1, first: 4, second: -3,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1},
+	]
+	mut dst := []u8{len: 90 * 78 * 4, init: 31}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 90, 78, 0, ops.data, 2,
+		1, 14, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert dst.all(it == 31)
+	assert draw_document_blur_chain(src.data, 256, dst.data, 90, 78, 0, ops.data, 2,
+		1, 13, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 1
+	// Chromium over white at the right edge of the translucent half.
+	p := ((13 + 34) * 90 + 13 + 64) * 4
+	for c, expected in [160, 103, 127] {
+		actual := int(dst[p + c]) + 255 - dst[p + 3]
+		assert math.abs(actual - expected) <= 1, 'channel=${c} actual=${actual}'
+	}
+}
+
+fn test_wide_shadow_uses_the_input_requested_by_the_outer_blur_on_each_tile() {
+	src := split_blur_rectangle()
+	// The first rectangle ends above the second tile, the next starts
+	// just before the third. Both shadows cross their tile boundary.
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 2},
+		C.NativeCSSFilterOperation{kind: 1, first: 2, second: 3, third: 7,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1},
+	]
+	mut dst := []u8{len: 124 * 112 * 4}
+	for sample in [[199, 713, 255, 167, 174, 201], [499, 696, 494, 229, 231, 240]] {
+		top := i32(sample[0] - 30)
+		assert draw_document_blur_chain(src.data, 256, dst.data, 124, 112, 0, ops.data, 2,
+			1, 30, 658, top, 832, 256, 1, 3, unsafe { nil }) == 1
+		p := ((sample[2] - top) * 124 + sample[1] - 658) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[c + 3]) <= 1, 'y=${sample[2]} channel=${c} actual=${actual}'
+		}
+	}
+}

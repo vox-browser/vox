@@ -1,5 +1,6 @@
 module main
 
+import ggshape
 import math
 import platform
 
@@ -20,6 +21,11 @@ fn document_shadow_padding(op &C.NativeCSSFilterOperation, scale f32) i32 {
 	return math.max(math.abs(dx), math.abs(dy)) + i32(math.ceil(f64(3 * sigma)))
 }
 
+fn shadow_tint(op &C.NativeCSSFilterOperation) [20]f32 {
+	return [f32(0), 0, 0, 0, op.red, 0, 0, 0, 0, op.green,
+		0, 0, 0, 0, op.blue, 0, 0, 0, op.alpha, 0]!
+}
+
 // CSS drop-shadow paints two copies of its input. The translated copy
 // gets an additional blur and a constant color masked by its final alpha.
 // Merge them on transparent pixels before drawing onto the document.
@@ -36,8 +42,7 @@ fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
 	unsafe { vmemset(dst, 0, int(height) * stride) }
 	if op.alpha > 0 {
 		// Replace the straight RGB channels and scale the sample's alpha.
-		tint := [f32(0), 0, 0, 0, op.red, 0, 0, 0, 0, op.green,
-			0, 0, 0, 0, op.blue, 0, 0, 0, op.alpha, 0]!
+		tint := shadow_tint(operations)
 		inset := math.max(math.abs(dx), math.abs(dy))
 		x, y := inset + dx, inset + dy
 		shadow := unsafe { dst + y * stride + x * 4 }
@@ -73,4 +78,60 @@ fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
 		}
 	}
 	return 1
+}
+
+// A subsequent blur samples the merged foreground and shadow. Map its
+// footprint back through the translation before centering the shadow grid.
+// The offset sampler reads an extra texel on each side.
+fn merge_tile_shadow(pixels &u8, width i32, height i32, x BlurTileSpan, y BlurTileSpan,
+	sx int, sy int, pad int, remaining int, op &C.NativeCSSFilterOperation, scale f32) ?(int, int, int, int) {
+	dx, dy := shadow_device_offset(op, scale)
+	sigma := op.third * scale
+	radius := int(math.ceil(f64(3 * sigma)))
+	reach := remaining + radius + 1
+	left := math.max(pad, x.low - dx - reach)
+	right := math.min(x.size - pad, x.high - dx + reach)
+	top := math.max(pad, y.low - dy - reach)
+	bottom := math.min(y.size - pad, y.high - dy + reach)
+	if right <= left || bottom <= top {
+		return pad, pad, x.size - pad, y.size - pad
+	}
+	work := platform.begin_thread_scratch('CSS shadow before blur')
+	defer { work.finish() }
+	mut shadow := []u8{len: int(width) * height * 4}
+	if sigma > 0 {
+		if ggshape.document_color_blur(pixels, width, height, width * 4, shadow.data, sigma,
+			i32(left - sx), i32(top - sy), i32(right - left), i32(bottom - top),
+			backdrop: shadow.data
+			backdrop_pitch: width * 4
+			matrices: [shadow_tint(op)]
+		) == 0 { return none }
+	} else {
+		// A sharp shadow takes its coverage directly from the input.
+		for p := 0; p < shadow.len; p += 4 {
+			a := unsafe { pixels[p + 3] } * op.alpha
+			shadow[p] = u8(a * op.red + .5)
+			shadow[p + 1] = u8(a * op.green + .5)
+			shadow[p + 2] = u8(a * op.blue + .5)
+			shadow[p + 3] = u8(a + .5)
+		}
+	}
+	for row in math.max(0, int(dy)) .. math.min(int(height), int(height + dy)) {
+		for col in math.max(0, int(dx)) .. math.min(int(width), int(width + dx)) {
+			p := (row * width + col) * 4
+			q := p - (dy * width + dx) * 4
+			unsafe {
+				inverse := 255 - int(pixels[p + 3])
+				for c in 0 .. 4 {
+					pixels[p + c] = u8(int(pixels[p + c]) + (shadow[q + c] * inverse + 127) / 255)
+				}
+			}
+		}
+	}
+	// The outer sampling grid is centered on the union of both images.
+	wide := ggshape.color_blur_downsamples(sigma)
+	rx := if wide { ggshape.wide_blur_outset(i32(right - left), sigma) } else { radius }
+	ry := if wide { ggshape.wide_blur_outset(i32(bottom - top), sigma) } else { radius }
+	return math.min(pad, left + dx - rx), math.min(pad, top + dy - ry),
+		math.max(x.size - pad, right + dx + rx), math.max(y.size - pad, bottom + dy + ry)
 }

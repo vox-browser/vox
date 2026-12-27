@@ -35,6 +35,17 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	mut downsample := false
 	for i in 0 .. int(count) {
 		op := unsafe { operations[i] }
+		if op.kind == 1 {
+			// The shadow must feed the first blur. Its merge stays local
+			// to each tile, including the support of all later filters.
+			if i != count - 1 || i == 0 || bgra != 0 || tint != none
+				|| unsafe { operations[i - 1].kind } != 0 { return 0 }
+			extra := document_shadow_padding(&op, scale)
+			if extra < 0 { return 0 }
+			support += extra
+			downsample = downsample || ggshape.color_blur_downsamples(op.third * scale)
+			continue
+		}
 		if op.kind != 0 { continue }
 		sigma := op.first * scale
 		if !(sigma >= .03 && sigma <= 64) { return 0 }
@@ -50,13 +61,14 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	// The offset filter samples a one-pixel border around its input.
 	// Expand the read footprint without changing tile ownership.
 	border := if tint != none { 1 } else { 0 }
+	halo := if unsafe { operations[count - 1].kind } == 1 { 1 } else { border }
 	mut pixels := []u8{len: int(width) * height * 4}
 	for row in y.first .. y.last + 1 {
 		vertical := y.span(row, first_y, height, border)
-		sy, ey := vertical.work_range(pad + border)
+		sy, ey := vertical.work_range(pad + halo)
 		for col in x.first .. x.last + 1 {
 			horizontal := x.span(col, first_x, width, border)
-			sx, ex := horizontal.work_range(pad + border)
+			sx, ex := horizontal.work_range(pad + halo)
 			stride := (ex - sx) * 4
 			if row != y.first || col != x.first {
 				unsafe { vmemset(pixels.data, 0, stride * (ey - sy)) }
@@ -124,6 +136,13 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 	mut top, mut bottom := pad, y.size - pad
 	mut stages := []ggshape.ColorBlurStage{cap: count}
 	mut stop := count
+	if unsafe { operations[count - 1].kind } == 1 {
+		stop--
+		op := unsafe { operations + stop }
+		remaining -= document_shadow_padding(op, scale)
+		left, top, right, bottom = merge_tile_shadow(pixels, width, height, x, y, sx, sy,
+			pad, remaining, op, scale) or { return false }
+	}
 	for stop > 0 {
 		mut begin := stop
 		for begin > 0 && unsafe { operations[begin - 1].kind } != 0 {
