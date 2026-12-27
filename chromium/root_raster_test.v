@@ -40,3 +40,21 @@ fn test_root_raster_extent_does_not_change_independent_surfaces() {
 	assert storage.grids[1].tile_width == 960
 	assert storage.grids[1].columns == 1
 }
+
+fn test_root_raster_scales_scrollable_overflow_once_at_device_density() {
+	for width in [800, 960] {
+		mut document := html.parse_document('<!doctype html><style>body{margin:0}div{width:${width}px;height:900px}</style><div></div>')
+		defer { document.finalize() }
+		document.set_font_rendering_policy(.chromium)
+		document.set_layout_coordinate_scale(2)
+		_ = layout.layout_document_typed_in_viewport(document, 800, 600)
+		extent := chromium_root_raster_extent(document) or { panic('missing root scrolling bounds') }
+		assert extent.x + extent.width == width
+		assert extent.y + extent.height == 900
+		plan := layout.ChromiumRasterLayerPlan{ layers: [layout.ChromiumRasterLayer{}] }
+		mut storage := ChromiumMSAAStorage{}
+		storage.update_for_device_viewport([], plan, 800, 600, 1600, 1200, 0, 2, extent)
+		assert storage.grids[0].columns == if width == 800 { 1 } else { 3 }
+		assert storage.grids[0].rows == 6
+	}
+}
