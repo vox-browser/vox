@@ -18,8 +18,9 @@ VOX_NATIVE_STATE id<MTLCommandQueue> vox_shadow_queue;
 VOX_NATIVE_STATE id<MTLComputePipelineState> vox_shadow_pipeline;
 VOX_NATIVE_STATE id<MTLRenderPipelineState> vox_shadow_render_pipeline;
 VOX_NATIVE_STATE bool vox_shadow_render_attempted;
+VOX_NATIVE_STATE id<MTLRenderPipelineState> vox_blur_composite_pipeline;
 
-static bool vox_shadow_make_pipeline(bool render) {
+static bool vox_shadow_make_pipeline(bool render, bool composite) {
   @autoreleasepool {
     NSString *common =
         @"#include <metal_stdlib>\nusing namespace metal;\n"
@@ -58,7 +59,16 @@ static bool vox_shadow_make_pipeline(bool render) {
       desc.vertexFunction = vertex;
       desc.fragmentFunction = fragment;
       desc.colorAttachments[0].pixelFormat = MTLPixelFormatR8Unorm;
-      vox_shadow_render_pipeline = [vox_shadow_device newRenderPipelineStateWithDescriptor:desc error:&error];
+      if (composite) {
+        MTLRenderPipelineColorAttachmentDescriptor *color = desc.colorAttachments[0];
+        color.pixelFormat = MTLPixelFormatRGBA8Unorm;
+        color.blendingEnabled = YES;
+        color.sourceRGBBlendFactor = color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        color.destinationRGBBlendFactor = color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        vox_blur_composite_pipeline = [vox_shadow_device newRenderPipelineStateWithDescriptor:desc error:&error];
+      } else {
+        vox_shadow_render_pipeline = [vox_shadow_device newRenderPipelineStateWithDescriptor:desc error:&error];
+      }
       VOX_SHADOW_RELEASE(desc);
       VOX_SHADOW_RELEASE(fragment);
       VOX_SHADOW_RELEASE(vertex);
@@ -69,19 +79,21 @@ static bool vox_shadow_make_pipeline(bool render) {
     }
     VOX_SHADOW_RELEASE(library);
     if (error) fprintf(stderr, "%s\n", error.description.UTF8String);
+    if (composite) return vox_blur_composite_pipeline != nil;
     return render ? vox_shadow_render_pipeline != nil : vox_shadow_pipeline != nil;
   }
 }
 
 static bool vox_shadow_encode_render(id<MTLCommandBuffer> command, id<MTLTexture> input,
-                                    id<MTLTexture> output, float *mapping, float *pairs, int info[2]) {
+                                    id<MTLTexture> output, float *mapping, float *pairs, int info[2],
+                                    bool composite) {
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
   pass.colorAttachments[0].texture = output;
-  pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+  pass.colorAttachments[0].loadAction = composite ? MTLLoadActionLoad : MTLLoadActionDontCare;
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
   id<MTLRenderCommandEncoder> enc = [command renderCommandEncoderWithDescriptor:pass];
   if (!enc) return false;
-  [enc setRenderPipelineState:vox_shadow_render_pipeline];
+  [enc setRenderPipelineState:(composite ? vox_blur_composite_pipeline : vox_shadow_render_pipeline)];
   [enc setFragmentTexture:input atIndex:0];
   [enc setFragmentBytes:mapping length:16 atIndex:0];
   [enc setFragmentBytes:pairs length:28 * 8 atIndex:1];
@@ -113,7 +125,8 @@ typedef struct {
 } VoxBlurPass;
 
 static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *dst,
-                             float *pairs, VoxBlurPass *passes, int length, int channels) {
+                             float *pairs, VoxBlurPass *passes, int length, int channels,
+                             const uint8_t *backdrop, int backdrop_pitch) {
   if (!src || !dst || sw <= 0 || sh <= 0 || sw > 16384 || sh > 16384 ||
       pitch < sw * channels || length < 1)
     return 0;
@@ -123,6 +136,7 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
         pass->height > 16384 || pass->count < 0 || pass->count > 28)
       return 0;
   }
+  if (backdrop && (channels != 4 || backdrop_pitch < passes[length - 1].width * 4)) return 0;
   @autoreleasepool {
     if (!vox_shadow_device) {
       vox_shadow_device = MTLCreateSystemDefaultDevice();
@@ -136,12 +150,13 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
     if (channels == 1 && vox_shadow_device.hasUnifiedMemory && !getenv("VOX_SHADOW_COMPUTE_FILTER")) {
       if (!vox_shadow_render_attempted) {
         vox_shadow_render_attempted = true;
-        vox_shadow_make_pipeline(true);
+        vox_shadow_make_pipeline(true, false);
       }
       render = vox_shadow_render_pipeline != nil;
     }
 #endif
-    if (!render && !vox_shadow_pipeline && !vox_shadow_make_pipeline(false)) return 0;
+    if (!render && !vox_shadow_pipeline && !vox_shadow_make_pipeline(false, false)) return 0;
+    if (backdrop && !vox_blur_composite_pipeline && !vox_shadow_make_pipeline(true, true)) return 0;
     MTLPixelFormat format = channels == 1 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm;
     MTLTextureDescriptor *sd = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:format
@@ -165,13 +180,19 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
                                        width:pass->width
                                       height:pass->height
                                    mipmapped:NO];
-      dd.usage = render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
+      // Blend the final sample before quantizing to bytes. Rounding the
+      // transparent source first accumulates error across overlapping blurs.
+      bool composite = backdrop && i + 1 == length;
+      dd.usage = render || composite ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
       if (i + 1 < length) dd.usage |= MTLTextureUsageShaderRead;
       dd.storageMode = i + 1 < length ? MTLStorageModePrivate : MTLStorageModeShared;
       id<MTLTexture> output = [vox_shadow_device newTextureWithDescriptor:dd];
       int info[2] = {pass->count, pass->direction};
-      ok = output && (render
-          ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info)
+      if (output && composite)
+        [output replaceRegion:MTLRegionMake2D(0, 0, pass->width, pass->height)
+                  mipmapLevel:0 withBytes:backdrop bytesPerRow:backdrop_pitch];
+      ok = output && (render || composite
+          ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info, composite)
           : vox_shadow_encode_compute(command, input, output, pass->mapping, pairs, info));
       VOX_SHADOW_RELEASE(input);
       input = output;
@@ -194,5 +215,5 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
                                   int count, int direction) {
   VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}};
-  return vox_filter_passes(src, sw, sh, sw, dst, pairs, &pass, 1, 1);
+  return vox_filter_passes(src, sw, sh, sw, dst, pairs, &pass, 1, 1, NULL, 0);
 }

@@ -10,7 +10,7 @@ import platform
 @[export: 'vox_document_blur_chain']
 fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
-	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32) i32 {
+	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32, backdrop &u8) i32 {
 	if src == unsafe { nil } || dst == unsafe { nil } || operations == unsafe { nil }
 		|| count < 2 || count > 16 || pad < 1 || pad > 16 * 3 * 64
 		|| width <= 2 * pad || height <= 2 * pad || width > 16384 || height > 16384
@@ -52,8 +52,16 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 						src + (line - pad) * pitch + (left - pad) * 4, (right - left) * 4)
 				}
 			}
+			// A prior tile may have replaced part of the backdrop in dst.
+			// Only the last pass reads it, and we keep only the disjoint
+			// owned rectangle, so previously published pixels cannot bleed in.
+			base := if backdrop != unsafe { nil } {
+				unsafe { backdrop + (sy * width + sx) * 4 }
+			} else {
+				unsafe { &u8(nil) }
+			}
 			if !apply_blur_chain(horizontal, vertical, pixels.data, i32(ex - sx), i32(ey - sy),
-				sx, sy, bgra, operations, count, scale, pad) {
+				sx, sy, bgra, operations, count, scale, pad, base, width * 4) {
 				return 0
 			}
 			for line in vertical.first .. vertical.last {
@@ -84,7 +92,7 @@ fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxi
 // and keep adjacent wide blurs on their reduced grids.
 fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, height i32,
 	sx int, sy int, bgra i32,
-	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int) bool {
+	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int, backdrop &u8, backdrop_pitch i32) bool {
 	mut remaining := pad
 	mut stages := []ggshape.ColorBlurStage{cap: count}
 	mut stop := count
@@ -131,7 +139,10 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 			top, bottom = ink_top - dy, ink_bottom + dy
 		}
 		// Metal uploads the entire input before writing the result back.
-		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages) == 0 {
+		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
+			backdrop: if stop == 0 { backdrop } else { unsafe { &u8(nil) } }
+			backdrop_pitch: backdrop_pitch
+		) == 0 {
 			return false
 		}
 	}

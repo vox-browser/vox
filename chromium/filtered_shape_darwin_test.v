@@ -272,3 +272,35 @@ fn test_repeated_blurs_sample_the_first_blur_beyond_the_canvas_edge() {
 		assert math.abs(int(pixels[(8 * 16 + x) * 4]) - gray) <= 1
 	}
 }
+
+fn test_stacked_chromium_blurs_composite_under_the_parent_clip() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_font_compositing_layer(16, 16)
+	C.native_draw_rounded_rect_srgb(0, 0, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 255, 255, 255), 1, 0, 1)
+	C.native_begin_clip()
+	C.native_add_corner_rounded_clip(0, 0, 8, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16)
+	for _ in 0 .. 8 {
+		C.native_begin_spatial_css_filter_layer(16, 16)
+		C.native_add_css_filter_operation(0, 5, 0, 0, gg.Color{})
+		C.native_add_css_filter_operation(0, 7, 0, 0, gg.Color{})
+		C.native_draw_rounded_rect_srgb(2, 2, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(0, 0, 0, 255), 1, 0, 1)
+		assert C.native_try_end_chromium_blur(0, 0, 832, 256, 1, 3) == 1
+	}
+	C.native_end_clip()
+	C.native_end_font_compositing_layer()
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// Chromium over white. The two samples near the top and bottom
+	// resolve to 42 if each blurred source is rounded before blending.
+	for sample in [[0, 0, 81], [6, 1, 44], [7, 7, 25], [6, 14, 44], [8, 7, 255]] {
+		p := (sample[1] * 16 + sample[0]) * 4
+		assert math.abs(int(pixels[p]) - sample[2]) <= 1, 'x=${sample[0]} y=${sample[1]} actual=${pixels[p]}'
+		assert pixels[p + 3] == 255
+	}
+}

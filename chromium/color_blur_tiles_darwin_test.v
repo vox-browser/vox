@@ -19,7 +19,7 @@ fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	before := src.clone()
 	mut dst := []u8{len: 106 * 94 * 4, init: 37}
 	assert draw_document_color_blur(src.data, 106, 94, i32(pitch), dst.data, 7, 21, 21, 64, 52,
-		178, 256, 3) == 1
+		178, 256, 3, unsafe { nil }) == 1
 	for i, alpha in [152, 138, 124, 110, 95, 82, 64, 52, 43, 34, 27, 20, 16, 12, 8, 6] {
 		p := ((249 + i - 178) * 106 + 53) * 4
 		assert math.abs(int(dst[p + 3]) - alpha) <= 1, 'y=${249 + i} coverage=${dst[p + 3]}'
@@ -31,7 +31,7 @@ fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	// In an independent picture that fits on one tile, no input is cut.
 	mut local := []u8{len: dst.len}
 	assert draw_document_color_blur(src.data, 106, 94, i32(pitch), local.data, 7, 21, 21, 64,
-		52, 0, 256, 1) == 1
+		52, 0, 256, 1, unsafe { nil }) == 1
 	assert local[((255 - 178) * 106 + 53) * 4 + 3] in [u8(69), 70, 71]
 	assert src == before
 }
@@ -53,7 +53,7 @@ fn test_chromium_blur_chain_preserves_pitched_ink_and_tile_boundary_pixels() {
 	ops := [C.NativeCSSFilterOperation{kind: 0, first: 2}, C.NativeCSSFilterOperation{kind: 0, first: 7}]
 	mut dst := []u8{len: 86 * 78 * 4, init: 37}
 	assert draw_document_blur_chain(src.data, i32(pitch), dst.data, 86, 78, 0,
-		ops.data, 2, 1, 27, 0, 213, 0, 256, 0, 3) == 1
+		ops.data, 2, 1, 27, 0, 213, 0, 256, 0, 3, unsafe { nil }) == 1
 	assert src == before
 	// Chromium's RGB values over white at x=16 in the source.
 	for y, rgb in [[138, 32, 149], [139, 35, 151], [141, 39, 152], [144, 45, 155], [149, 53, 159]] {
@@ -82,7 +82,7 @@ fn test_adjacent_wide_blurs_round_reduced_coverage_before_clipping_the_next_inpu
 	// including symmetric pixels on either side of the tile boundary.
 	mut dst := []u8{len: 140 * 132 * 4}
 	assert draw_document_blur_chain(src.data, 128, dst.data, 140, 132, 0,
-		ops.data, 3, 1, 54, 0, 189, 0, 256, 0, 3) == 1
+		ops.data, 3, 1, 54, 0, 189, 0, 256, 0, 3, unsafe { nil }) == 1
 	for i, rgb in [[252, 231, 233], [232, 229, 251], [169, 87, 173]] {
 		x := 70 + [-18, 16, 0][i]
 		dy := [21, 21, 1][i]
@@ -119,7 +119,7 @@ fn test_repeated_wide_blurs_clip_the_intermediate_grid_to_the_physical_tile() {
 			width := if columns == 1 { 832 } else { 256 }
 			x := if columns == 1 { sample[0] } else if sample[0] == 0 { 254 } else { 160 }
 			assert draw_document_blur_chain(src.data, 256, dst.data, 466, 454, 0, ops.data, 2,
-				1, 201, i32(x - 201), i32(sample[1] - 201), i32(width), 256, i32(columns), 3) == 1
+				1, 201, i32(x - 201), i32(sample[1] - 201), i32(width), 256, i32(columns), 3, unsafe { nil }) == 1
 			p := ((201 + sample[3]) * 466 + 201 + sample[2]) * 4
 			for c in 0 .. 3 {
 				actual := int(dst[p + c]) + 255 - dst[p + 3]
@@ -140,4 +140,29 @@ fn test_blur_tile_columns_share_borders_but_publish_each_pixel_once() {
 	assert left.high == 234 && right.low == 232
 	start, end := right.work_range(201)
 	assert start == 31 && end == 466
+}
+
+fn test_blur_chain_blends_only_the_final_sample_into_each_owned_tile_pixel() {
+	// Chromium draws eight black 64x52 rectangles at (368,99) over white.
+	// Resolving to transparent bytes before each blend darkens the fringe
+	// by up to seven levels. The output doubles as the next backdrop.
+	mut src := []u8{len: 64 * 52 * 4}
+	for i in 0 .. 64 * 52 {
+		src[4 * i + 3] = 255
+	}
+	ops := [C.NativeCSSFilterOperation{kind: 0, first: 22},
+		C.NativeCSSFilterOperation{kind: 0, first: 45}]
+	mut dst := []u8{len: 466 * 454 * 4, init: 255}
+	for _ in 0 .. 8 {
+		assert draw_document_blur_chain(src.data, 256, dst.data, 466, 454, 0, ops.data, 2,
+			1, 201, 167, -102, 832, 256, 1, 3, dst.data) == 1
+	}
+	for sample in [[334, 0, 246], [300, 51, 230], [240, 121, 254], [400, 125, 46],
+		[526, 187, 246], [400, 254, 239], [400, 255, 239]] {
+		p := ((sample[1] + 102) * 466 + sample[0] - 167) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[2]) <= 1, 'x=${sample[0]} y=${sample[1]} channel=${c}'
+		}
+		assert dst[p + 3] == 255
+	}
 }

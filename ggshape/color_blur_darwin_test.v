@@ -161,3 +161,52 @@ fn test_color_blur_resolves_only_requested_rows() {
 		output_height: 2
 	) == 0
 }
+
+fn test_color_blur_composites_pitched_backdrop_without_touching_padding() {
+	// Red over translucent green. The output is a slice of the image,
+	// with its backdrop already offset to the requested rows.
+	mut src := []u8{len: 32 * 32 * 4}
+	for y in 8 .. 24 {
+		for x in 8 .. 24 {
+			p := (y * 32 + x) * 4
+			src[p] = 255
+			src[p + 3] = 255
+		}
+	}
+	mut base := []u8{len: 36 * 4 * 4, init: 37}
+	for y in 0 .. 4 {
+		for x in 0 .. 32 {
+			p := (y * 36 + x) * 4
+			base[p] = 0
+			base[p + 1] = u8(32 * (y + 1))
+			base[p + 2] = 0
+			base[p + 3] = base[p + 1]
+		}
+	}
+	before := base.clone()
+	mut dst := []u8{len: 32 * 5 * 4, init: 37}
+	assert document_color_blur(src.data, 32, 32, 128, dst.data, 7, 8, 8, 16, 16,
+		output_y: 14
+		output_height: 4
+		backdrop: base.data
+		backdrop_pitch: 127
+	) == 0
+	assert dst.all(it == 37)
+	assert document_color_blur(src.data, 32, 32, 128, dst.data, 7, 8, 8, 16, 16,
+		output_y: 14
+		output_height: 4
+		backdrop: base.data
+		backdrop_pitch: 144
+	) == 1
+	for y in 0 .. 4 {
+		for x in 0 .. 32 {
+			p := (y * 32 + x) * 4
+			green := (255 - int(dst[p])) * (y + 1) * 32 / 255
+			assert math.abs(int(dst[p + 1]) - green) <= 1
+			assert dst[p + 2] == 0
+			assert math.abs(int(dst[p + 3]) - dst[p] - dst[p + 1]) <= 1
+		}
+	}
+	assert dst[32 * 4 * 4..].all(it == 37)
+	assert base == before
+}

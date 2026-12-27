@@ -9,7 +9,7 @@ import platform
 #include "@DIR/blur_filter_darwin.m"
 
 fn C.vox_shadow_filter_pass(&u8, i32, i32, &u8, i32, i32, &f32, &f32, i32, i32) i32
-fn C.vox_filter_passes(&u8, i32, i32, i32, &u8, &f32, &C.VoxBlurPass, i32, i32) i32
+fn C.vox_filter_passes(&u8, i32, i32, i32, &u8, &f32, &C.VoxBlurPass, i32, i32, &u8, i32) i32
 fn C.expf(f32) f32
 
 @[typedef]
@@ -47,6 +47,9 @@ pub struct ColorBlurRows {
 pub:
 	output_y      i32
 	output_height i32 = -1
+	// Optional premultiplied destination aligned with the output rows.
+	backdrop       &u8 = unsafe { nil }
+	backdrop_pitch i32
 }
 
 pub struct ColorBlurStage {
@@ -94,7 +97,8 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	if radius <= 2 {
 		kernel, count := shadow_small_kernel(sigma, radius)
 		passes << C.VoxBlurPass{width, height, i32(count), 2, identity}
-		return C.vox_filter_passes(src, width, height, pitch, dst, &kernel[0], passes.data, i32(passes.len), 4)
+		return C.vox_filter_passes(src, width, height, pitch, dst, &kernel[0], passes.data, i32(passes.len), 4,
+			rows.backdrop, rows.backdrop_pitch)
 	}
 
 	pairs, count := shadow_linear_kernel(math.min(sigma, f32(4)))
@@ -109,7 +113,8 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 		}
 		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping}
 	}
-	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4)
+	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4,
+		rows.backdrop, rows.backdrop_pitch)
 }
 
 fn blur_grid_half_extent(length i32, scale f32) f32 {
