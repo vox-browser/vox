@@ -2729,8 +2729,15 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 		border_end := commands.len
 		retain_chromium_border_color(mut commands, border_start, box.layout_handle,
 			box.border, effective_border_colors(box.border_colors, box.border_color), box.border_styles, box_radii)
-		chromium_pair_rounded_border_background(mut commands, background_paint_start,
-			border_start, border_end, false)
+		// A transformed uniform border is already local, but its background
+		// stays in page coordinates until the paint origin is applied below.
+		local_border := border_end == border_start + 1
+			&& commands[border_start].kind == 'paint_uniform_border'
+			&& commands[border_start].local_border_data != unsafe { nil }
+		if !local_border {
+			chromium_pair_rounded_border_background(mut commands, background_paint_start,
+				border_start, border_end, false)
+		}
 		chromium_pair_contoured_background(mut commands, background_paint_start,
 			border_start, border_end, box.decorations().corner_shapes)
 		table_border_start := commands.len
@@ -2852,6 +2859,11 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 					}]
 				}
 			}
+		}
+		if local_border && border_start > background_paint_start
+			&& commands[border_start - 1].transform == commands[border_start].transform {
+			chromium_pair_rounded_border_background(mut commands, background_paint_start,
+				border_start, border_end, false)
 		}
 		for command_index := foreground_replaced_start; command_index < foreground_replaced_end; command_index++ {
 			commands[command_index].paint_phase = .foreground

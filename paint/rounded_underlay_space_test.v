@@ -48,8 +48,16 @@ fn test_transformed_modal_background_keeps_its_position_in_the_border_pass() {
 			assert backgrounds.len == 1 && borders.len == 1
 			background := backgrounds[0]
 			border := borders[0]
-			assert background.underlays_next
-			assert background.transform != border.transform
+			assert background.underlays_next, '${transform} at ${density}x'
+			if transform in ['scale(.95)', 'rotate(12deg)'] {
+				// Both commands use the transformed box's local paint origin.
+				assert background.transform == border.transform
+				assert background.x == 0 && background.y == 0
+				assert chromium_uniform_border_uses_clip_layer(&border, &background)
+			} else {
+				// Translation-only borders still use page coordinates.
+				assert background.transform != border.transform
+			}
 			assert rounded_underlay_offset(&background, &border).valid
 			rect := rounded_underlay_rect(&background, &border, f32(background.radius))
 			from := normalized_paint_transform(background.transform)

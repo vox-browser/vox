@@ -130,3 +130,27 @@ fn test_rounded_border_inner_background_requires_concentric_circular_geometry() 
 		assert !chromium_uniform_border_uses_clip_layer(&layout.PaintCommand{ ...border, has_clip: true, clip_width: 0, clip_height: 10 }, &background)
 	}
 }
+
+fn test_rotated_rounded_background_pairs_after_local_paint_origin_resolution() {
+	for clip in ['border-box', 'padding-box', 'content-box'] {
+		mut document := html.parse_document('<!doctype html><style>
+			body{margin:0}section{position:absolute;left:26.375px;top:64px;width:301.544px;
+			height:205.022px;display:flex;align-items:center;justify-content:center}
+			div{box-sizing:border-box;width:292px;height:190px;padding:6px;background:white;
+			background-clip:${clip};border:1px solid rgba(0,0,0,.1);border-radius:20px;
+			transform:rotate(-3deg)}</style><section><div></div></section>')
+		defer { document.finalize() }
+		document.set_font_rendering_policy(.chromium)
+		_ = layout.layout_document_typed_in_viewport(document, 800, 600)
+		commands := layout.display_list_commands(document.record_display_list() or { panic('paint') })
+		borders := commands.filter(it.kind == 'paint_uniform_border')
+		fills := commands.filter(it.kind == 'fill_rect' && it.radius > 0)
+		assert borders.len == 1 && fills.len == 1
+		border := borders[0]
+		fill := fills[0]
+		assert fill.transform == border.transform
+		assert fill.underlays_next, clip
+		assert chromium_uniform_border_uses_clip_layer(&border, &fill)
+		assert chromium_uniform_border_shares_outer_clip(&border, &fill) == (clip == 'border-box')
+	}
+}
