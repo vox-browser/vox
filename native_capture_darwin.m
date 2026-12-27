@@ -3171,7 +3171,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	// Operations wrap their inputs, so the last entry runs first.
 	if (!(scale >= 1 && scale == floor(scale))) return 0;
 	size_t blur = 0, outer_blur = 0;
-	int blurs = 0, pad = 0;
+	int blurs = 0, shadows = 0, pad = 0;
 	size_t shadow_index = layer->operation_count;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
 		int kind = layer->operations[i].kind;
@@ -3182,17 +3182,19 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 			if (!blurs) outer_blur = i;
 			blur = i;
 			blurs++;
-		} else if (kind == 1 && shadow_index == layer->operation_count) {
+		} else if (kind == 1) {
+			shadows++;
 			shadow_index = i;
 			int extra = vox_document_shadow_padding(layer->operations + i, scale);
 			if (extra < 0) return 0;
 			pad += extra;
 		} else if (kind != 2 && kind != 3) return 0;
 	}
-	bool shadow = shadow_index < layer->operation_count;
+	bool shadow = shadows > 0;
 	if (!blurs && !shadow) return 0;
-	// Color filters may surround a single shadow. When blur is also
-	// present, keep the existing two supported spatial orders.
+	// Color filters can separate shadows. A standalone blur still
+	// requires one of the two supported single-shadow orders.
+	if (blurs && shadows > 1) return 0;
 	if (blurs && shadow && shadow_index != 0 && !(blurs == 1
 		&& shadow_index + 1 == layer->operation_count && blur + 1 == shadow_index)) return 0;
 	float sigma = (blurs ? layer->operations[blur].first : layer->operations[shadow_index].third) * scale;

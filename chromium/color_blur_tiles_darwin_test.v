@@ -390,3 +390,88 @@ fn test_shadow_blends_the_filtered_foreground_before_rounding() {
 		}
 	}
 }
+
+fn test_wide_shadow_uses_the_merged_ink_of_the_preceding_sharp_shadow() {
+	src := split_blur_rectangle()
+	before := src.clone()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, first: 2.75, second: 4.25, third: 7,
+			red: f32(53) / 255, green: f32(114) / 255, blue: f32(176) / 255, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 1, first: 4.5, second: -3.25,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(168) / 255},
+	]
+	mut dst := []u8{len: 122 * 110 * 4}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 122, 110, 0, ops.data, 2,
+		1, 29, 659, 170, 832, 256, 1, 3, unsafe { nil }) == 1
+	assert src == before
+	// Chromium over white, including both sides of the tile boundary.
+	for sample in [[753, 245, 98, 121, 169], [713, 254, 151, 182, 214],
+		[713, 255, 160, 188, 218], [753, 255, 209, 223, 237]] {
+		p := ((sample[1] - 170) * 122 + sample[0] - 659) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[c + 2]) <= 1, 'y=${sample[1]} channel=${c} actual=${actual}'
+		}
+	}
+}
+
+fn test_opacity_between_shadows_attenuates_both_the_mask_and_foreground() {
+	src := [u8(255), 0, 0, 255]
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, second: 1, green: 1, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 2, first: .5, second: f32(int(painting.ColorFilterType.opacity))},
+		C.NativeCSSFilterOperation{kind: 1, first: 1, blue: 1, alpha: 1},
+	]
+	mut dst := []u8{len: 5 * 5 * 4}
+	assert draw_document_blur_chain(src.data, 4, dst.data, 5, 5, 0, ops.data, 3,
+		1, 2, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 1
+	assert dst[48..56] == [u8(128), 0, 0, 128, 0, 0, 128, 128]
+	assert dst[68..76] == [u8(0), 128, 0, 128, 0, 128, 0, 128]
+}
+
+fn test_multiple_shadows_reject_incorrect_padding_and_mixed_blurs_before_drawing() {
+	src := split_blur_rectangle()
+	mut dst := []u8{len: 74 * 62 * 4, init: 31}
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 1},
+		C.NativeCSSFilterOperation{kind: 1, second: 1, green: 1, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 1, first: 1, blue: 1, alpha: 1},
+	]
+	assert draw_document_blur_chain(src.data, 256, dst.data, 74, 62, 0, ops.data, 3,
+		1, 5, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert draw_document_blur_chain(src.data, 256, dst.data, 74, 62, 0, &ops[1], 2,
+		1, 5, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert dst.all(it == 31)
+}
+
+fn test_wide_inner_shadow_uses_separate_grids_for_foreground_and_mask() {
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, first: -3.25, second: 6.75, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+		C.NativeCSSFilterOperation{kind: 1, first: 2.75, second: 4.25, third: 7,
+			red: f32(53) / 255, green: f32(114) / 255, blue: f32(176) / 255, alpha: 1},
+	]
+	mut dst := []u8{len: 138 * 126 * 4}
+	// Chromium samples near opposite edges of the second and third tiles.
+	for sample in [[199, 741, 260, 178, 191, 214], [499, 715, 498, 200, 214, 232]] {
+		top := i32(sample[0] - 37)
+		assert draw_document_blur_chain(src.data, 256, dst.data, 138, 126, 0, ops.data, 2,
+			1, 37, 651, top, 832, 256, 1, 3, unsafe { nil }) == 1
+		p := ((sample[2] - top) * 138 + sample[1] - 651) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[c + 3]) <= 1, 'y=${sample[2]} channel=${c} actual=${actual}'
+		}
+	}
+}
+
+fn test_wide_shadow_fanout_is_bounded_before_drawing() {
+	src := split_blur_rectangle()
+	wide := C.NativeCSSFilterOperation{kind: 1, third: 5, red: 1, alpha: 1}
+	ops := [wide, wide, wide, wide, wide]
+	mut dst := []u8{len: 214 * 202 * 4, init: 31}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 214, 202, 0, ops.data, 5,
+		1, 75, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert dst.all(it == 31)
+}

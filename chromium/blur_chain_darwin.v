@@ -17,13 +17,6 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 		|| int(width) * height > 1024 * 1024 || pitch < (width - 2 * pad) * 4 {
 		return 0
 	}
-	// Only a blurred input needs separate grids for the translated
-	// shadow and the foreground. Otherwise merge them in the same tile.
-	if operations.kind == 1 && count > 1 && document_shadow_padding(operations, scale) < pad {
-		if bgra != 0 || backdrop != unsafe { nil } { return 0 }
-		return draw_blur_shadow(src, pitch, dst, width, height, operations, count, scale, pad,
-			first_x, first_y, tile_width, tile_height, columns, rows)
-	}
 	if count < 2 && operations.kind != 1 { return 0 }
 	return draw_blur_tiles(src, pitch, dst, width, height, bgra, operations, count, scale,
 		pad, first_x, first_y, tile_width, tile_height, columns, rows, backdrop, width * 4, none)
@@ -37,15 +30,26 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	mut shadow_support := 0
 	mut downsample := false
 	mut shadow_index := -1
-	for i in 0 .. int(count) {
+	mut shadows := 0
+	mut wide_shadow := -1
+	mut passes := 0
+	for i := int(count) - 1; i >= 0; i-- {
 		op := unsafe { operations[i] }
 		if op.kind == 1 {
-			if shadow_index >= 0 || bgra != 0 || tint != none { return 0 }
+			if bgra != 0 || tint != none { return 0 }
+			shadows++
 			shadow_index = i
 			extra := document_shadow_padding(&op, scale)
 			if extra < 0 { return 0 }
-			shadow_support = extra
-			downsample = downsample || ggshape.color_blur_downsamples(op.third * scale)
+			shadow_support += extra
+			// A previously downsampled input can require two independent
+			// evaluations. Bound the work to the cost of 16 ordinary shadows.
+			passes = if wide_shadow >= 0 { 2 * passes + 1 } else { passes + 1 }
+			if passes > 16 { return 0 }
+			if wide_shadow < 0 && ggshape.color_blur_downsamples(op.third * scale) {
+				wide_shadow = i
+				downsample = true
+			}
 			continue
 		}
 		if op.kind != 0 { continue }
@@ -54,12 +58,19 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 		blur_support += int(math.ceil(f64(3 * sigma)))
 		downsample = downsample || ggshape.color_blur_downsamples(sigma)
 	}
-	if blur_support + shadow_support != pad || (pad == 0 && shadow_index < 0) { return 0 }
-	if shadow_index >= 0 {
-		// A standalone shadow must stay isolated from the document.
+	if blur_support + shadow_support != pad || (pad == 0 && shadows == 0) { return 0 }
+	if shadows > 0 {
 		if blur_support == 0 {
 			if backdrop != unsafe { nil } { return 0 }
-		} else if shadow_index != count - 1 || shadow_index == 0
+		} else if shadows > 1 {
+			return 0
+		} else if shadow_index == 0 {
+			// A blurred input needs separate grids for the translated
+			// shadow and the foreground.
+			if backdrop != unsafe { nil } { return 0 }
+			return draw_blur_shadow(src, pitch, dst, width, height, operations, count, scale,
+				pad, first_x, first_y, tile_width, tile_height, columns, rows)
+		} else if shadow_index != count - 1
 			|| unsafe { operations[shadow_index - 1].kind } != 0 { return 0 }
 	}
 
@@ -70,7 +81,7 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	// The offset filter samples a one-pixel border around its input.
 	// Expand the read footprint without changing tile ownership.
 	border := if tint != none { 1 } else { 0 }
-	halo := if shadow_index >= 0 { 1 } else { border }
+	halo := shadows + border
 	mut pixels := []u8{len: int(width) * height * 4}
 	for row in y.first .. y.last + 1 {
 		vertical := y.span(row, first_y, height, border)
@@ -99,7 +110,8 @@ fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 				unsafe { &u8(nil) }
 			}
 			if !apply_blur_chain(horizontal, vertical, pixels.data, i32(ex - sx), i32(ey - sy),
-				sx, sy, bgra, operations, count, scale, pad, base, output_pitch, tint, shadow_index) {
+				sx, sy, bgra, operations, count, scale, pad, base, output_pitch, tint,
+				shadow_index, wide_shadow, blur_support) {
 				return 0
 			}
 			for line in vertical.first .. vertical.last {
@@ -138,22 +150,22 @@ fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxi
 // Operations wrap their inputs. Group only contiguous color matrices,
 // and keep adjacent wide blurs on their reduced grids.
 fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, height i32,
-	sx int, sy int, bgra i32,
-	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int, backdrop &u8, backdrop_pitch i32, tint ?[20]f32, shadow_index int) bool {
-	mut remaining := pad
-	mut left, mut right := pad, x.size - pad
-	mut top, mut bottom := pad, y.size - pad
-	mut stages := []ggshape.ColorBlurStage{cap: count}
+	sx int, sy int, bgra i32, operations &C.NativeCSSFilterOperation, count int, scale f32,
+	pad int, backdrop &u8, backdrop_pitch i32, tint ?[20]f32, shadow_index int,
+	wide_shadow int, blur_support int) bool {
+	mut remaining := blur_support
+	mut ink := BlurBounds{pad, pad, x.size - pad, y.size - pad}
 	mut stop := count
 	if shadow_index >= 0 {
-		// Filters in CSS order before the shadow change its alpha mask.
-		// Later filters operate on the merged result below.
+		wanted := BlurBounds{x.low - remaining, y.low - remaining, x.high + remaining,
+			y.high + remaining}
+		tile := ShadowTile{width, height, sx, sy, ink, count, scale, wide_shadow}
+		ink = tile.draw(pixels, operations, shadow_index, wanted) or { return false }
 		stop = shadow_index
-		op := unsafe { operations + stop }
-		remaining -= document_shadow_padding(op, scale)
-		left, top, right, bottom = merge_tile_shadow(pixels, width, height, x, y, sx, sy,
-			pad, remaining, op, scale, count - stop - 1) or { return false }
 	}
+	mut left, mut right := ink.left, ink.right
+	mut top, mut bottom := ink.top, ink.bottom
+	mut stages := []ggshape.ColorBlurStage{cap: count}
 	for stop > 0 {
 		mut begin := stop
 		for begin > 0 && unsafe { operations[begin - 1].kind } != 0 {

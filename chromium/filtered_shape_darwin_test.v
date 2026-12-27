@@ -413,3 +413,26 @@ fn test_chromium_sharp_shadow_respects_filter_order_and_fractional_offsets() {
 		}
 	}
 }
+
+fn test_chromium_second_shadow_includes_the_first_shadow_in_its_mask() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_css_filter_layer(16, 16)
+	// The blue copy goes to the right. Green copies of both go below.
+	C.native_add_css_filter_operation(1, 0, 5, 0, gg.rgba(0, 255, 0, 255))
+	C.native_add_css_filter_operation(1, 5, 0, 0, gg.rgba(0, 0, 255, 255))
+	C.native_draw_rounded_rect_srgb(1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+	assert C.native_try_end_chromium_blur(0, 0, 0, 0, 0, 0) == 1
+	assert C.vox_test_end_filtered_shape(target) == 1
+	for sample in [[1, 1, 255, 0, 0], [6, 1, 0, 0, 255], [1, 6, 0, 255, 0],
+		[6, 6, 0, 255, 0], [5, 6, 255, 255, 255]] {
+		p := (sample[1] * 16 + sample[0]) * 4
+		for c in 0 .. 3 {
+			assert pixels[p + c] == sample[c + 2]
+		}
+	}
+}
