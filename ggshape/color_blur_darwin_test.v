@@ -95,3 +95,29 @@ fn test_color_blur_rejects_invalid_or_oversized_inputs_before_writing() {
 	assert document_color_blur(unsafe { nil }, 4, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
 	assert dst.all(it == 37)
 }
+
+fn test_color_blur_resolves_only_requested_rows() {
+	mut src := []u8{len: 40 * 48 * 4}
+	for i in 12 * 40 * 4 .. 22 * 40 * 4 {
+		src[i] = 255
+	}
+	mut full := []u8{len: src.len}
+	mut part := []u8{len: src.len, init: 37}
+	assert !color_blur_downsamples(4.001)
+	assert color_blur_downsamples(4.5)
+	for sigma in [f32(5), 9, 16] {
+		assert document_color_blur(src.data, 40, 48, 160, full.data, sigma, 0, 12, 40, 10) == 1
+		assert document_color_blur(src.data, 40, 48, 160, part.data, sigma, 0, 12, 40, 10,
+			output_y: 19
+			output_height: 11
+		) == 1
+		for i in 0 .. 11 * 160 {
+			assert math.abs(int(part[i]) - int(full[19 * 160 + i])) <= 1
+		}
+		assert part[11 * 160..].all(it == 37)
+	}
+	assert document_color_blur(src.data, 40, 48, 160, part.data, 5, 0, 12, 40, 10,
+		output_y: 47
+		output_height: 2
+	) == 0
+}

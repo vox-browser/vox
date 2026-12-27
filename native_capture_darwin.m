@@ -3131,11 +3131,11 @@ void native_begin_spatial_css_filter_layer(float width, float height) {
 void native_end_css_filter_layer(void);
 
 extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float,
-	int32_t, int32_t, int32_t, int32_t);
+	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 
 // Only consume an isolated, pixel-aligned CSS blur after its independent
 // output image is ready. Core Image can retry from the untouched layer.
-int32_t native_try_end_chromium_blur(void) {
+int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32_t rows) {
 	if (native_css_filter_overflow_depth || native_css_filter_stack_depth <= 0) return 0;
 	NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
 	if (!layer->active || layer->operation_count != 1 || layer->operations[0].kind != 0
@@ -3183,7 +3183,8 @@ int32_t native_try_end_chromium_blur(void) {
 	if (!data) return 0;
 	CFDataSetLength(data, w * h * 4);
 	int drawn = vox_document_color_blur(pixels + top * pitch + left * 4, w, h, (int)pitch,
-		CFDataGetMutableBytePtr(data), sigma, ink_x - left, ink_y - top, ink_width, ink_height);
+		CFDataGetMutableBytePtr(data), sigma, ink_x - left, ink_y - top, ink_width, ink_height,
+		(int32_t)round(top - origin_y * scale), tile_height, rows);
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;
 	CFRelease(data);
 	CGImageRef image = provider ? CGImageCreate(w, h, 8, 32, w * 4, color, info,

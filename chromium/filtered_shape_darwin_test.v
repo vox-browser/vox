@@ -104,12 +104,12 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 		C.native_draw_rounded_rect_srgb(4, 2, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
 			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
 		if combined {
-			assert C.native_try_end_chromium_blur() == 0
+			assert C.native_try_end_chromium_blur(0, 0, 0) == 0
 			C.native_end_css_filter_layer()
 		} else {
-			assert C.native_try_end_chromium_blur() == 1
+			assert C.native_try_end_chromium_blur(0, 0, 0) == 1
 		}
-		assert C.native_try_end_chromium_blur() == 0
+		assert C.native_try_end_chromium_blur(0, 0, 0) == 0
 		C.native_end_css_filter_layer()
 		assert C.vox_test_end_filtered_shape(target) == 1
 		center := (5 * 16 + 6) * 4
@@ -136,7 +136,7 @@ fn test_chromium_wide_blur_uses_ink_bounds_when_the_canvas_crops_the_filter() {
 	C.native_add_css_filter_operation(0, 16, 0, 0, gg.Color{})
 	C.native_draw_rounded_rect_srgb(0, 1, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
-	assert C.native_try_end_chromium_blur() == 1
+	assert C.native_try_end_chromium_blur(0, 0, 0) == 1
 	assert C.vox_test_end_filtered_shape(target) == 1
 	// Chromium gives 25/255 coverage at the center and 23/255 on
 	// both edges, even when the left edge meets the viewport.

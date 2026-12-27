@@ -37,20 +37,38 @@ fn blur_downsample_steps(scale f32) int {
 	return steps
 }
 
+// Only downsampled blurs depend on the center of the tile's input.
+pub fn color_blur_downsamples(sigma f32) bool {
+	return sigma > 4 && sigma <= 64 && blur_downsample_steps(f32(4) / sigma) > 0
+}
+
+@[params]
+pub struct ColorBlurRows {
+pub:
+	output_y      i32
+	output_height i32 = -1
+}
+
 // A single CSS blur on premultiplied sRGB pixels. All channels use the
 // same weights, so the byte order may be RGBA or BGRA.
-@[export: 'vox_document_color_blur']
-fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32,
-	ink_x i32, ink_y i32, ink_width i32, ink_height i32) i32 {
+pub fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32,
+	ink_x i32, ink_y i32, ink_width i32, ink_height i32, rows ColorBlurRows) i32 {
+	output_height := if rows.output_height == -1 { height } else { rows.output_height }
 	if src == unsafe { nil } || dst == unsafe { nil } || width <= 0 || height <= 0
 		|| width > 16384 || height > 16384 || pitch < width * 4
 		|| !(sigma >= 0.03 && sigma <= 64) || ink_x < 0 || ink_y < 0 || ink_width <= 0
 		|| ink_height <= 0 || ink_width > width - ink_x || ink_height > height - ink_y
+		|| rows.output_y < 0 || output_height <= 0 || output_height > height - rows.output_y
 		|| C.pthread_main_np() == 0 {
 		return 0
 	}
 	work := platform.begin_thread_scratch('CSS blur kernel')
 	defer { work.finish() }
+	scale := if sigma > 4 { f32(4) / sigma } else { f32(1) }
+	mut steps := blur_downsample_steps(scale)
+	if steps == 0 && output_height != height {
+		return 0
+	}
 	mut passes := []C.VoxBlurPass{cap: 7}
 	identity := [f32(1), 1, 0, 0]!
 	radius := int(math.ceil(f64(f32(3) * sigma)))
@@ -63,8 +81,6 @@ fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma
 	// Center each downsample on the original ink. Rounding the previous
 	// pass's padded dimensions again can add an extra row of partial
 	// coverage, especially when the first resize has an odd extent.
-	scale := if sigma > 4 { f32(4) / sigma } else { f32(1) }
-	mut steps := blur_downsample_steps(scale)
 	cx := f32(ink_x) + f32(ink_width) * .5
 	cy := f32(ink_y) + f32(ink_height) * .5
 	mut x, mut y := cx, cy
@@ -91,8 +107,8 @@ fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma
 	passes << C.VoxBlurPass{w, h, i32(count), 0, [f32(1), 1, -f32(pad), -f32(pad)]!}
 	passes << C.VoxBlurPass{w, h, i32(count), 1, identity}
 	if current < 1 {
-		passes << C.VoxBlurPass{width, height, 0, 0, [
-			current, current, x + pad - cx * current, y + pad - cy * current,
+		passes << C.VoxBlurPass{width, output_height, 0, 0, [
+			current, current, x + pad - cx * current, y + pad + (f32(rows.output_y) - cy) * current,
 		]!}
 	}
 	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4)
