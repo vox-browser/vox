@@ -35,3 +35,32 @@ fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	assert local[((255 - 178) * 106 + 53) * 4 + 3] in [u8(69), 70, 71]
 	assert src == before
 }
+
+fn test_chromium_blur_chain_preserves_pitched_ink_and_tile_boundary_pixels() {
+	// A 32x24 red/blue split at y=240. The 7px blur must read an extra
+	// six pixels for the 2px blur that follows it, including across y=255.
+	pitch := 36 * 4
+	mut src := []u8{len: pitch * 24, init: 255}
+	for y in 0 .. 24 {
+		for x in 0 .. 32 {
+			i := y * pitch + x * 4
+			src[i + 1] = 0
+			channel := if x < 16 { 2 } else { 0 }
+			src[i + channel] = 0
+		}
+	}
+	before := src.clone()
+	ops := [C.NativeCSSFilterOperation{kind: 0, first: 2}, C.NativeCSSFilterOperation{kind: 0, first: 7}]
+	mut dst := []u8{len: 86 * 78 * 4, init: 37}
+	assert draw_document_blur_chain(src.data, i32(pitch), dst.data, 86, 78, 0,
+		ops.data, 2, 1, 27, 213, 256, 3) == 1
+	assert src == before
+	// Chromium's RGB values over white at x=16 in the source.
+	for y, rgb in [[138, 32, 149], [139, 35, 151], [141, 39, 152], [144, 45, 155], [149, 53, 159]] {
+		p := ((253 + y - 213) * 86 + 43) * 4
+		for c, expected in rgb {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - expected) <= 1, 'y=${253 + y} channel=${c} actual=${actual}'
+		}
+	}
+}

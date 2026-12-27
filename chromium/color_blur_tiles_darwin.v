@@ -20,6 +20,27 @@ fn (app &BrowserApp) try_end_chromium_blur(page_y f32) i32 {
 	return C.native_try_end_chromium_blur(origin, i32(grid.height), i32(grid.rows))
 }
 
+// The tile owns [top, bottom), but reads an extra border texel at each
+// internal edge plus the support of all the remaining blur kernels.
+struct BlurTileRows {
+	top    int
+	bottom int
+	height int
+}
+
+fn blur_tile_rows(row int, first int, last int, first_y int, tile_height int, height int) BlurTileRows {
+	origin := row * (tile_height - 2) - first_y
+	return BlurTileRows{
+		top: if row == first { 0 } else { origin + 1 }
+		bottom: if row == last { height } else { origin + tile_height - 1 }
+		height: height
+	}
+}
+
+fn (tile BlurTileRows) input_rows(pad int) (int, int) {
+	return math.max(0, tile.top - 1 - pad), math.min(tile.height, tile.bottom + 1 + pad)
+}
+
 // Each tile downsamples about the center of the ink in its own input
 // footprint. Include the border texels in that footprint, but only resolve
 // the rows owned by this tile. The caller discards the image on failure.
@@ -38,19 +59,16 @@ fn draw_document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, 
 	last := geometry_tile_owner(int(first_y) + height - 1, tile_height, rows)
 	pad := int(math.ceil(f64(3 * sigma)))
 	for row in first .. last + 1 {
-		origin := row * (tile_height - 2) - first_y
-		top := if row == first { 0 } else { origin + 1 }
-		bottom := if row == last { int(height) } else { origin + tile_height - 1 }
-		start := if row == first { 0 } else { math.max(0, origin - pad) }
-		end := if row == last { int(height) } else { math.min(int(height), origin + tile_height + pad) }
+		tile := blur_tile_rows(row, first, last, first_y, tile_height, height)
+		start, end := tile.input_rows(pad)
 		ink_top := math.max(start, int(ink_y))
 		ink_bottom := math.min(end, int(ink_y) + ink_height)
 		source := unsafe { src + start * pitch }
-		target := unsafe { dst + top * width * 4 }
+		target := unsafe { dst + tile.top * width * 4 }
 		if ggshape.document_color_blur(source, width, i32(end - start), pitch, target, sigma,
 			ink_x, i32(ink_top - start), ink_width, i32(ink_bottom - ink_top),
-			output_y: i32(top - start)
-			output_height: i32(bottom - top)
+			output_y: i32(tile.top - start)
+			output_height: i32(tile.bottom - tile.top)
 		) == 0 {
 			return 0
 		}

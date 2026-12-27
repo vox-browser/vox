@@ -103,8 +103,8 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 			C.native_add_css_filter_operation(2, 1, f32(int(painting.ColorFilterType.brightness)), 0, gg.Color{})
 		}
 		if operations == 3 {
-			// Two spatial filters must leave the complete chain for Core Image.
-			C.native_add_css_filter_operation(0, .1, 0, 0, gg.Color{})
+			// A blur below the supported radius leaves the chain for Core Image.
+			C.native_add_css_filter_operation(0, .01, 0, 0, gg.Color{})
 		}
 		C.native_draw_rounded_rect_srgb(4, 2, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
 			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
@@ -212,4 +212,63 @@ fn test_blur_color_filters_preserve_bgra_and_reject_invalid_chains_before_writin
 	assert pixels == [u8(0), 0, 128, 128, 0, 0, 0, 0]
 	assert apply_blur_colors(pixels.data, 2, 1, 1, &gray, 1) == 1
 	assert pixels == [u8(27), 27, 27, 128, 0, 0, 0, 0]
+}
+
+fn test_chromium_repeated_blurs_resolve_each_color_stage_in_css_order() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	// Chromium samples just left of a red/blue split on a 16px square.
+	// Each blur is 1px. The color filters must stay on their side of it.
+	expected := [[164, 0, 91], [217, 0, 145], [214, 255, 232], [157, 0, 98]]
+	brightness := f32(int(painting.ColorFilterType.brightness))
+	for index, rgb in expected {
+		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_css_filter_layer(16, 16)
+		if index == 2 {
+			C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+		}
+		C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+		if index == 1 {
+			C.native_add_css_filter_operation(2, 2, brightness, 0, gg.Color{})
+		} else if index == 2 {
+			C.native_add_css_filter_operation(2, 1, f32(int(painting.ColorFilterType.invert)), 0, gg.Color{})
+		} else if index == 3 {
+			C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+		}
+		C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+		if index == 2 {
+			C.native_add_css_filter_operation(2, .5, brightness, 0, gg.Color{})
+		}
+		for i, color in [gg.rgba(255, 0, 0, 255), gg.rgba(0, 0, 255, 255)] {
+			C.native_draw_rounded_rect_srgb(f32(i * 8), 0, 8, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, color, 1, 0, 1)
+		}
+		assert C.native_try_end_chromium_blur(0, 0, 0) == 1
+		assert C.vox_test_end_filtered_shape(target) == 1
+		for c, value in rgb {
+			actual := int(pixels[(8 * 16 + 7) * 4 + c])
+			assert math.abs(actual - value) <= 1, 'case=${index} channel=${c} actual=${actual}'
+		}
+	}
+}
+
+fn test_repeated_blurs_sample_the_first_blur_beyond_the_canvas_edge() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_css_filter_layer(16, 16)
+	C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+	C.native_add_css_filter_operation(0, .5, 0, 0, gg.Color{})
+	C.native_draw_rounded_rect_srgb(0, 0, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(0, 0, 0, 255), 1, 0, 1)
+	assert C.native_try_end_chromium_blur(0, 0, 0) == 1
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// Chromium's first four pixels from the left at mid-height.
+	for x, gray in [81, 20, 2, 0] {
+		assert math.abs(int(pixels[(8 * 16 + x) * 4]) - gray) <= 1
+	}
 }

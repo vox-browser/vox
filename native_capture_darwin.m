@@ -3123,6 +3123,9 @@ void native_end_css_filter_layer(void);
 extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float,
 	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 
+extern int32_t vox_document_blur_chain(uint8_t *, int32_t, uint8_t *, int32_t, int32_t, int32_t,
+	NativeCSSFilterOperation *, int32_t, float, int32_t, int32_t, int32_t, int32_t);
+
 extern int32_t vox_apply_blur_colors(uint8_t *, int32_t, int32_t, int32_t,
 	NativeCSSFilterOperation *, int32_t);
 
@@ -3139,15 +3142,21 @@ int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32
 		return 0;
 	CGFloat scale = layer->scale;
 	// Operations wrap their inputs, so the last entry runs first.
-	size_t blur = layer->operation_count;
+	if (!(scale >= 1 && scale == floor(scale))) return 0;
+	size_t blur = 0;
+	int blurs = 0, pad = 0;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
 		int kind = layer->operations[i].kind;
-		if (kind == 0 && blur == layer->operation_count) blur = i;
-		else if (kind != 2 && kind != 3) return 0;
+		if (kind == 0) {
+			float radius = layer->operations[i].first * scale;
+			if (!(radius >= 0.03f && radius <= 64)) return 0;
+			pad += (int)ceilf(3 * radius);
+			blur = i;
+			blurs++;
+		} else if (kind != 2 && kind != 3) return 0;
 	}
-	if (blur == layer->operation_count) return 0;
+	if (!blurs) return 0;
 	float sigma = layer->operations[blur].first * scale;
-	if (!(sigma >= 0.03f && sigma <= 64) || !(scale >= 1 && scale == floor(scale))) return 0;
 	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
 	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
 		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return 0;
@@ -3173,38 +3182,53 @@ int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32
 	// Retain the full kernel support on all sides. The Metal sampler
 	// supplies transparent black where the source reaches a canvas edge.
 	int ink_x = left, ink_y = top, ink_width = right - left, ink_height = bottom - top;
-	int pad = (int)ceilf(3 * sigma);
-	left = MAX(0, left - pad);
-	top = MAX(0, top - pad);
-	right = MIN((int)width, right + pad);
-	bottom = MIN((int)height, bottom + pad);
+	left -= pad;
+	top -= pad;
+	right += pad;
+	bottom += pad;
+	// Only the final resolve can be clipped to the canvas. A later blur
+	// can sample pixels spread past the edge by an earlier one.
+	if (blurs == 1) {
+		left = MAX(0, left);
+		top = MAX(0, top);
+		right = MIN((int)width, right);
+		bottom = MIN((int)height, bottom);
+	}
 	int w = right - left, h = bottom - top;
 	if (w <= 0 || h <= 0 || w * h > 1024 * 1024) return 0;
 	CFMutableDataRef data = CFDataCreateMutable(NULL, w * h * 4);
 	if (!data) return 0;
 	CFDataSetLength(data, w * h * 4);
-	uint8_t *source = pixels + top * pitch + left * 4;
 	uint8_t *output = CFDataGetMutableBytePtr(data);
 	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
-	int before = (int)(layer->operation_count - blur - 1);
-	uint8_t *copy = NULL;
-	if (before) {
-		// Color filters preserve transparent black. Only the cropped input
-		// needs a writable copy, and the fallback retains the original rows.
-		copy = malloc(w * h * 4);
-		if (!copy) { CFRelease(data); return 0; }
-		for (int y = 0; y < h; ++y)
-			memcpy(copy + y * w * 4, source + y * pitch, w * 4);
-		source = copy;
-		pitch = w * 4;
+	int drawn;
+	if (blurs > 1) {
+		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
+			output, w, h, bgra, layer->operations,
+			(int)layer->operation_count, (float)scale, pad,
+			(int32_t)round(top - origin_y * scale), tile_height, rows);
+	} else {
+		uint8_t *source = pixels + top * pitch + left * 4;
+		int before = (int)(layer->operation_count - blur - 1);
+		uint8_t *copy = NULL;
+		if (before) {
+			// Color filters preserve transparent black. Only the cropped input
+			// needs a writable copy, and the fallback retains the original rows.
+			copy = malloc(w * h * 4);
+			if (!copy) { CFRelease(data); return 0; }
+			for (int y = 0; y < h; ++y)
+				memcpy(copy + y * w * 4, source + y * pitch, w * 4);
+			source = copy;
+			pitch = w * 4;
+		}
+		drawn = (!before || vox_apply_blur_colors(source, w, h, bgra,
+				layer->operations + blur + 1, before))
+			&& vox_document_color_blur(source, w, h, (int)pitch, output, sigma,
+				ink_x - left, ink_y - top, ink_width, ink_height,
+				(int32_t)round(top - origin_y * scale), tile_height, rows)
+			&& (!blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
+		free(copy);
 	}
-	int drawn = (!before || vox_apply_blur_colors(source, w, h, bgra,
-			layer->operations + blur + 1, before))
-		&& vox_document_color_blur(source, w, h, (int)pitch, output, sigma,
-			ink_x - left, ink_y - top, ink_width, ink_height,
-			(int32_t)round(top - origin_y * scale), tile_height, rows)
-		&& (!blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
-	free(copy);
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;
 	CFRelease(data);
 	CGImageRef image = provider ? CGImageCreate(w, h, 8, 32, w * 4, color, info,
@@ -3215,7 +3239,7 @@ int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32
 	native_css_filter_stack_depth--;
 	[NSGraphicsContext restoreGraphicsState];
 	CGContextRelease(context);
-	CGRect target = CGRectMake(left / scale, (height - bottom) / scale, w / scale, h / scale);
+	CGRect target = CGRectMake(left / scale, ((int)height - bottom) / scale, w / scale, h / scale);
 	native_layer_draw_document_image(layer->destination, target, image, 0);
 	CGImageRelease(image);
 	free(layer->operations);
