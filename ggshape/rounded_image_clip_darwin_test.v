@@ -34,3 +34,50 @@ fn test_retina_rounded_image_clip_cache_survives_frame_scratch() {
 	// Same black-image Brave fixture, captured at native scale 2.
 	assert sha256.hexhash(second.bytestr()) == '81e1d706c3356e5027c40168449bf1f7a2e8d6a9cdc2b10b11896dcbd0d4d07f'
 }
+
+fn C.vox_test_overflow_clip(pixels &u8, x f32, width f32, scale_y f32) int
+
+fn test_rounded_overflow_uses_chromium_inner_corner_coverage() {
+	// A 16px box with a 1px transparent border and a 2px outer radius.
+	// Chromium leaves 37 levels of white at each inner corner.
+	mut pixels := []u8{len: 16 * 16 * 4}
+	assert C.vox_test_overflow_clip(pixels.data, 1, 14, 1) == 1
+	for y in 0 .. 16 {
+		for x in 0 .. 16 {
+			expected := if x in [0, 15] || y in [0, 15] {
+				255
+			} else if x in [1, 14] && y in [1, 14] {
+				37
+			} else {
+				0
+			}
+			i := (16 * y + x) * 4
+			assert pixels[i] == expected, 'pixel at ${x},${y} was ${pixels[i]}'
+			assert pixels[i + 3] == 255
+		}
+	}
+}
+
+fn test_rounded_overflow_keeps_fractional_scaled_and_large_clips_on_the_path() {
+	mut pixels := []u8{len: 16 * 16 * 4}
+	assert C.vox_test_overflow_clip(pixels.data, 1.25, 14, 1) == 0
+	assert C.vox_test_overflow_clip(pixels.data, 1, 13.5, 1) == 0
+	assert C.vox_test_overflow_clip(pixels.data, 1, 14, 2) == 0
+	assert C.vox_test_overflow_clip(pixels.data, 1, 300, 1) == 0
+}
+
+fn test_rounded_clip_cache_reuses_slots_after_many_distinct_sizes() {
+	mut pixels := []u8{len: 4096}
+	for size in 32 .. 49 {
+		assert document_rounded_image_clip_mask(pixels.data, i32(size), 16, 3) == 1
+	}
+	assert document_rounded_image_clip_mask(pixels.data, 64, 64, 10) == 1
+	first := pixels.clone()
+	next := rounded_image_clip_cache.next
+	pixels = []u8{len: 4096}
+	assert document_rounded_image_clip_mask(pixels.data, 64, 64, 10) == 1
+	assert rounded_image_clip_cache.next == next
+	assert pixels == first
+	assert pixels[0] == 0 && pixels[32 * 64 + 32] == 255
+	assert document_rounded_image_clip_mask(pixels.data, 0, 16, 3) == 0
+}

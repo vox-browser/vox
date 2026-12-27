@@ -3,18 +3,19 @@ module ggshape
 import cpuraster
 import gg.canvas
 import math
-import platform
 
 struct RoundedImageClipEntry {
+mut:
 	width  int
 	height int
 	radius f32
-	mask   []u8
+	mask   [4096]u8
 }
 
 struct RoundedImageClipCache {
 mut:
-	entries []RoundedImageClipEntry
+	entries [16]RoundedImageClipEntry
+	next    int
 }
 
 const rounded_image_clip_cache = &RoundedImageClipCache{}
@@ -41,24 +42,27 @@ pub fn rounded_image_clip_mask(width int, height int, radius f32) ?[]u8 {
 
 @[export: 'vox_document_rounded_image_clip_mask']
 fn document_rounded_image_clip_mask(pixels &u8, width i32, height i32, radius f32) i32 {
-	if pixels == unsafe { nil } { return 0 }
-	if C.pthread_main_np() == 0 { return 0 }
+	if pixels == unsafe { nil } || width <= 0 || height <= 0 || C.pthread_main_np() == 0 {
+		return 0
+	}
 	mut cache := unsafe { rounded_image_clip_cache }
-	for entry in cache.entries {
+	for i in 0 .. cache.entries.len {
+		entry := &cache.entries[i]
 		if entry.width == width && entry.height == height && entry.radius == radius {
-			unsafe { vmemcpy(pixels, entry.mask.data, entry.mask.len) }
+			unsafe { vmemcpy(pixels, &entry.mask[0], entry.width * entry.height) }
 			return 1
 		}
 	}
 	mask := rounded_image_clip_mask(int(width), int(height), radius) or { return 0 }
 	unsafe { vmemcpy(pixels, mask.data, mask.len) }
-	// Repeated small avatars share coverage without repeated GPU readbacks.
-	// At most sixteen 4 KiB masks live outside the frame allocation scope.
-	if mask.len <= 4096 && cache.entries.len < 16 {
-		persistent := platform.enter_persistent()
-		defer { platform.leave_persistent(persistent) }
-		if cache.entries.cap == 0 { cache.entries = []RoundedImageClipEntry{cap: 16} }
-		cache.entries << RoundedImageClipEntry{int(width), int(height), radius, mask.clone()}
+	// Overflow clips can replay once per descendant. Keep recently seen
+	// sizes cacheable even after the first sixteen distinct clips, without
+	// retaining any frame-scratch pointers or growing the persistent pool.
+	if mask.len <= cache.entries[0].mask.len {
+		mut entry := &cache.entries[cache.next]
+		entry.width, entry.height, entry.radius = int(width), int(height), radius
+		unsafe { vmemcpy(&entry.mask[0], mask.data, mask.len) }
+		cache.next = (cache.next + 1) % cache.entries.len
 	}
 	return 1
 }
