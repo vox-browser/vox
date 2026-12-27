@@ -21,7 +21,7 @@ fn partial_border_assert_close(actual [6]f64, expected [6]f64) {
 fn test_chromium_partial_border_uses_overlapping_local_rectangles_and_keeps_layout_origin() {
 	box := partial_border_box()
 	mut commands := []PaintCommand{}
-	assert append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, 1)
+	assert append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, painting.Point{}, 1)
 	assert commands.len == 2
 	assert commands[0].kind == 'fill_rect' && commands[0].antialiased_rect
 	assert [commands[0].x, commands[0].y, commands[0].width, commands[0].height] == [f64(0), 10, 12, 2]
@@ -49,13 +49,13 @@ fn test_chromium_partial_border_preserves_fallbacks() {
 		BlockBox{...base, border_colors: BoxColors{color, css.Color{255, 0, 0, 255}, color, color}},
 	] {
 		mut commands := []PaintCommand{}
-		assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, 1)
+		assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, painting.Point{}, 1)
 		assert commands.len == 0
 	}
 	mut commands := []PaintCommand{}
-	assert !append_chromium_partial_border(mut commands, &base, base.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, 0.75)
+	assert !append_chromium_partial_border(mut commands, &base, base.border_colors, BoxRadii{}, LayoutRect{80, 40.5, 12, 12}, painting.Point{}, 0.75)
 	assert commands.len == 0
-	assert !append_chromium_partial_border(mut commands, &base, base.border_colors, BoxRadii{top_left: CornerRadius{2, 2}}, LayoutRect{80, 40.5, 12, 12}, 1)
+	assert !append_chromium_partial_border(mut commands, &base, base.border_colors, BoxRadii{top_left: CornerRadius{2, 2}}, LayoutRect{80, 40.5, 12, 12}, painting.Point{}, 1)
 }
 
 fn test_chromium_partial_border_scale_preserves_the_untransformed_axis_fraction() {
@@ -77,7 +77,7 @@ fn test_chromium_partial_border_replay_reads_live_own_and_ancestor_transforms() 
 	box.own_transform_visual_context_idx = child
 	box.accumulated_visual_context_index = child
 	mut source := []PaintCommand{}
-	assert append_chromium_partial_border(mut source, &box, box.border_colors, BoxRadii{}, LayoutRect{80.25, 40.5, 12, 12}, 1)
+	assert append_chromium_partial_border(mut source, &box, box.border_colors, BoxRadii{}, LayoutRect{80.25, 40.5, 12, 12}, painting.Point{}, 1)
 	steps := [CompatibilityPaintStep{box: &box, phase: .border, entry_index: 0}]
 	mut buckets := [][]PaintCommand{len: compatibility_paint_phase_count}
 	buckets[int(CompatibilityPaintPhase.border)] = source
@@ -103,7 +103,7 @@ fn test_chromium_partial_border_paints_horizontal_sides_before_vertical_sides() 
  for edges in [BoxEdges{2,2,2,0},BoxEdges{0,2,2,2},BoxEdges{2,0,2,0}] {
   box:=BlockBox{...base,border:edges}
   mut commands:=[]PaintCommand{}
-  assert append_chromium_partial_border(mut commands,&box,box.border_colors,BoxRadii{},LayoutRect{80,40.5,12,12},1)
+  assert append_chromium_partial_border(mut commands,&box,box.border_colors,BoxRadii{},LayoutRect{80,40.5,12,12}, painting.Point{}, 1)
   mut sides:=[]string{}
   for command in commands {
    sides<<if command.width==12 {if command.y==0 {'top'} else {'bottom'}} else {if command.x==0 {'left'} else {'right'}}
@@ -123,7 +123,7 @@ fn test_chromium_partial_border_keeps_single_sides_that_fill_a_fractional_box() 
 		rect := if side in [0, 2] { LayoutRect{16.8125, 16.15625, 11.1875, 1} }
 			else { LayoutRect{16.8125, 16.15625, 1, 11.1875} }
 		mut commands := []PaintCommand{}
-		assert append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, 1)
+		assert append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, painting.Point{}, 1)
 		assert commands.len == 1
 		assert commands[0].kind == 'fill_rect' && commands[0].antialiased_rect
 		assert commands[0].x == 0 && commands[0].y == 0
@@ -137,13 +137,13 @@ fn test_chromium_partial_border_keeps_single_sides_that_fill_a_fractional_box() 
 		box := BlockBox{...base, border: BoxEdges{0, 1, 0, 0}}
 		for rect in [LayoutRect{0, 0, dimension, 11}, LayoutRect{0, 0, 1, dimension}] {
 			mut commands := []PaintCommand{}
-			assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, 1)
+			assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, painting.Point{}, 1)
 		}
 	}
 	// Overlapping joined sides still require the joined-path painter.
 	box := BlockBox{...base, border: BoxEdges{0, 1, 1, 0}}
 	mut commands := []PaintCommand{}
 	for rect in [LayoutRect{0, 0, 1, 11.1875}, LayoutRect{0, 0, 11.1875, 1.1875}] {
-		assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, 1)
+		assert !append_chromium_partial_border(mut commands, &box, box.border_colors, BoxRadii{}, rect, painting.Point{}, 1)
 	}
 }

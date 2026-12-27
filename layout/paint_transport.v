@@ -2720,7 +2720,7 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 					}
 				}
 			} else if !append_chromium_partial_border(mut commands, box, border_colors,
-				box_radii, border_rect, opacity)
+				box_radii, border_rect, entry.text_offset, opacity)
 				&& !append_chromium_device_uniform_border(mut commands, box, border_colors,
 					box_radii, border_rect, entry.text_offset, opacity) {
 				append_translated_border_commands(mut commands, box.border, border_colors, box.border_styles, box_radii, border_left, border_top, border_width, border_height, opacity, box.snaps_background_rect)

@@ -16,6 +16,8 @@ fn test_solid_border_group_requires_one_complete_unclipped_border() {
 			|| (i > 0 && voidptr(commands[i - 1].local_border_data) == voidptr(c.local_border_data)) {
 			continue
 		}
+		assert c.local_border_data.paint_origin != none
+		assert voidptr(commands[i + 1].local_border_data) == voidptr(c.local_border_data)
 		count++
 		for layer in [0, 1] {
 			layers := []int{len: commands.len, init: layer}
@@ -50,7 +52,7 @@ fn test_solid_border_group_requires_one_complete_unclipped_border() {
 }
 
 fn test_solid_border_group_keeps_three_sides_in_painter_order() {
-	mut document := html.parse_document('<!doctype html><div style="width:20px;height:20px;border-top:1px solid white;border-right:1px solid white;border-bottom:1px solid white;transform:rotate(45deg)"></div>')
+	mut document := html.parse_document('<!doctype html><div style="position:absolute;left:8.25px;top:7.75px;width:20px;height:20px;border-top:1px solid white;border-right:1px solid white;border-bottom:1px solid white;transform:rotate(45deg)"></div>')
 	defer { document.finalize() }
 	document.set_font_rendering_policy(.chromium)
 	commands := layout.layout_document_typed_in_viewport(document, 100, 100).paint_commands()
@@ -59,6 +61,12 @@ fn test_solid_border_group_keeps_three_sides_in_painter_order() {
 		if c.local_border_data == unsafe { nil } || c.local_border_data.solid_side_count != 3
 			|| (i > 0 && voidptr(commands[i - 1].local_border_data) == voidptr(c.local_border_data)) {
 			continue
+		}
+		origin := c.local_border_data.paint_origin or { panic('missing snapped border origin') }
+		assert origin.x == 8 && origin.y == 8
+		for side in commands[i + 1..i + 3] {
+			assert voidptr(side.local_border_data) == voidptr(c.local_border_data)
+			assert side.transform == c.transform
 		}
 		assert solid_border_group_end(commands, []int{len: commands.len}, i) == i + 3
 		assert commands[i].height == 1

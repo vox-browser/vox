@@ -23,17 +23,25 @@ pub:
 	shape_border_radii BoxRadii
 }
 
+fn chromium_local_border_paint_origin(box &BlockBox, rect LayoutRect, offset painting.Point) ?painting.Point {
+	if !box.uses_own_paint_transform_4x4 || box.layout_handle == unsafe { nil } {
+		return none
+	}
+	node := unsafe { &Node(box.layout_handle) }
+	snap_x, snap_y := chromium_box_transform_axes(node, box.own_paint_transform_4x4)
+	if !snap_x && !snap_y { return none }
+	return painting.Point{rect.x + offset.x, rect.y + offset.y}
+}
+
 // Local border geometry is measured from the raw layout origin. When the
 // transform pivot already uses the fragment's rounded origin, translate by
 // that same origin directly. The older inverse correction would snap twice.
 fn chromium_apply_local_border_transform(mut command PaintCommand, box &BlockBox, rect LayoutRect,
 	offset painting.Point) {
 	data := command.local_border_data
-	if box.uses_own_paint_transform_4x4 && box.layout_handle != unsafe { nil } {
-		node := unsafe { &Node(box.layout_handle) }
-		snap_x, snap_y := chromium_box_transform_axes(node, box.own_paint_transform_4x4)
-		if snap_x || snap_y {
-			origin := painting.Point{rect.x + offset.x, rect.y + offset.y}
+	// Partial solid borders already carry one shared origin for every side.
+	if data.solid_side_count == 0 {
+		if origin := chromium_local_border_paint_origin(box, rect, offset) {
 			// Rounded fills were localized from an already pixel-snapped rect.
 			if command.kind == 'fill_rounded_rect' || (command.kind == 'fill_rect' && command.radius > 0) {
 				command.x += data.origin_x - origin.x
@@ -96,7 +104,7 @@ fn chromium_border_replay_transform(command &PaintCommand, full [6]f64,
 // opaque edges have the same color and need no miter clip. A path around the
 // joined edges has different corner coverage under rotation.
 fn append_chromium_partial_border(mut commands []PaintCommand, box &BlockBox,
-	colors BoxColors, radii BoxRadii, rect LayoutRect, opacity f64) bool {
+	colors BoxColors, radii BoxRadii, rect LayoutRect, offset painting.Point, opacity f64) bool {
 	// Portable players flatten opacity instead of isolating the complete box.
 	// Keep their translucent corners on the joined-path fallback.
 	if opacity != 1 || !box.snaps_background_rect || box.own_paint_transform == [6]f64{}
@@ -144,6 +152,7 @@ fn append_chromium_partial_border(mut commands []PaintCommand, box &BlockBox,
 	}
 	data := &PaintLocalBorderData{
 		solid_side_count: count
+		paint_origin: chromium_local_border_paint_origin(box, rect, offset)
 		origin_x: rect.x
 		origin_y: rect.y
 		transform_context_index: box.own_transform_visual_context_idx
