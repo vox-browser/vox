@@ -20,7 +20,7 @@ fn test_color_blur_matches_chromium_edge_and_preserves_premultiplication() {
 	before := src.clone()
 	mut dst := []u8{len: 32 * 32 * 4}
 	for index, sigma in [f32(.4), .5, 1, 2, 4] {
-		assert document_color_blur(src.data, 32, 32, i32(pitch), dst.data, sigma) == 1
+		assert document_color_blur(src.data, 32, 32, i32(pitch), dst.data, sigma, 16, 0, 16, 32) == 1
 		edge := [10, 27, 76, 102, 115][index]
 		i := (16 * 32 + 15) * 4
 		assert math.abs(int(dst[i]) - edge) <= 1, 'sigma=${sigma} alpha=${dst[i]}'
@@ -35,14 +35,63 @@ fn test_color_blur_matches_chromium_edge_and_preserves_premultiplication() {
 	assert src == before
 }
 
-fn test_color_blur_rejects_invalid_or_downsampled_inputs_before_writing() {
+fn test_color_blur_resamples_about_the_ink_center_with_clipped_padding() {
+	// Chromium alpha samples along the middle row of a 32x28 rectangle.
+	// Keep only 13 pixels of padding on the left and none above it.
+	pitch := 76 * 4
+	mut src := []u8{len: pitch * 64}
+	for y in 0 .. 28 {
+		for x in 13 .. 45 {
+			src[y * pitch + x * 4 + 2] = 255
+			src[y * pitch + x * 4 + 3] = 255
+		}
+	}
+	before := src.clone()
+	mut dst := []u8{len: 64 * 64 * 4}
+	expected := [
+		[3, 36, 119, 139, 208, 250, 254],
+		[17, 58, 112, 123, 167, 211, 224],
+		[28, 62, 102, 110, 143, 178, 189],
+		[37, 56, 73, 77, 89, 103, 107],
+	]
+	for index, sigma in [f32(5), 8, 10, 16] {
+		assert document_color_blur(src.data, 64, 64, i32(pitch), dst.data, sigma, 13, 0, 32, 28) == 1
+		for i, dx in [-12, -6, -1, 0, 4, 10, 16] {
+			p := (14 * 64 + 13 + dx) * 4
+			assert math.abs(int(dst[p + 3]) - expected[index][i]) <= 1, 'sigma=${sigma} dx=${dx} alpha=${dst[p + 3]}'
+			assert dst[p + 2] == dst[p + 3]
+			assert dst[p] == 0 && dst[p + 1] == 0
+		}
+	}
+	assert src == before
+}
+
+fn test_color_blur_rounds_each_resize_from_the_original_extent() {
+	// A 22px square first scales to 11px on a centered 12px grid.
+	// Including the extra texel in the next resize raises the center
+	// alpha from Chromium's 146 to 151. Also exercise four resizes.
+	for index, sigma in [f32(9), 64] {
+		w := [22, 92][index]
+		h := [22, 75][index]
+		src := []u8{len: w * h * 4, init: 255}
+		mut dst := []u8{len: src.len}
+		assert document_color_blur(src.data, i32(w), i32(h), i32(w * 4), dst.data, sigma,
+			0, 0, i32(w), i32(h)) == 1
+		row := h / 2 * w * 4
+		assert math.abs(int(dst[row]) - [96, 48][index]) <= 1
+		assert math.abs(int(dst[row + w / 2 * 4]) - [146, 59][index]) <= 1
+	}
+}
+
+fn test_color_blur_rejects_invalid_or_oversized_inputs_before_writing() {
 	mut src := []u8{len: 64}
 	mut dst := []u8{len: 64, init: 37}
-	for sigma in [f32(0), -1, 4.01, f32(math.nan()), f32(math.inf(1))] {
-		assert document_color_blur(src.data, 4, 4, 16, dst.data, sigma) == 0
+	for sigma in [f32(0), -1, 64.01, f32(math.nan()), f32(math.inf(1))] {
+		assert document_color_blur(src.data, 4, 4, 16, dst.data, sigma, 0, 0, 4, 4) == 0
 	}
-	assert document_color_blur(src.data, 4, 4, 15, dst.data, 1) == 0
-	assert document_color_blur(src.data, 0, 4, 16, dst.data, 1) == 0
-	assert document_color_blur(unsafe { nil }, 4, 4, 16, dst.data, 1) == 0
+	assert document_color_blur(src.data, 4, 4, 15, dst.data, 1, 0, 0, 4, 4) == 0
+	assert document_color_blur(src.data, 4, 4, 16, dst.data, 8, 1, 0, 4, 4) == 0
+	assert document_color_blur(src.data, 0, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
+	assert document_color_blur(unsafe { nil }, 4, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
 	assert dst.all(it == 37)
 }

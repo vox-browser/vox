@@ -125,3 +125,29 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 		}
 	}
 }
+
+fn test_chromium_wide_blur_uses_ink_bounds_when_the_canvas_crops_the_filter() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_spatial_css_filter_layer(16, 16)
+	C.native_add_css_filter_operation(0, 16, 0, 0, gg.Color{})
+	C.native_draw_rounded_rect_srgb(0, 1, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+	assert C.native_try_end_chromium_blur() == 1
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// Chromium gives 25/255 coverage at the center and 23/255 on
+	// both edges, even when the left edge meets the viewport.
+	for x in [0, 6, 11] {
+		p := (8 * 16 + x) * 4
+		assert pixels[p] == 255
+		assert pixels[p + 1] == pixels[p + 2]
+		if x == 6 {
+			assert pixels[p + 1] in [u8(229), 230, 231]
+		} else {
+			assert pixels[p + 1] in [u8(231), 232, 233]
+		}
+	}
+}

@@ -107,12 +107,22 @@ static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTextur
   return true;
 }
 
-static int vox_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
-                                  int dw, int dh, float *mapping, float *pairs,
-                                  int count, int direction, int channels, int pitch) {
-  if (!src || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || sw > 16384 ||
-      sh > 16384 || dw > 16384 || dh > 16384 || count < 0 || count > 28)
+typedef struct {
+  int32_t width, height, count, direction;
+  float mapping[4];
+} VoxBlurPass;
+
+static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *dst,
+                             float *pairs, VoxBlurPass *passes, int length, int channels) {
+  if (!src || !dst || sw <= 0 || sh <= 0 || sw > 16384 || sh > 16384 ||
+      pitch < sw * channels || length < 1)
     return 0;
+  for (int i = 0; i < length; i++) {
+    VoxBlurPass *pass = &passes[i];
+    if (pass->width <= 0 || pass->height <= 0 || pass->width > 16384 ||
+        pass->height > 16384 || pass->count < 0 || pass->count > 28)
+      return 0;
+  }
   @autoreleasepool {
     if (!vox_shadow_device) {
       vox_shadow_device = MTLCreateSystemDefaultDevice();
@@ -141,43 +151,41 @@ static int vox_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
     sd.usage = MTLTextureUsageShaderRead;
     sd.storageMode = MTLStorageModeShared;
     id<MTLTexture> input = [vox_shadow_device newTextureWithDescriptor:sd];
-    MTLTextureDescriptor *dd = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:format
-                                     width:dw
-                                    height:dh
-                                 mipmapped:NO];
-    dd.usage = render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
-    bool separable = channels == 4 && direction == 0;
-    if (separable) dd.usage |= MTLTextureUsageShaderRead;
-    dd.storageMode = MTLStorageModeShared;
-    id<MTLTexture> output = [vox_shadow_device newTextureWithDescriptor:dd];
-    id<MTLTexture> intermediate = separable ? [vox_shadow_device newTextureWithDescriptor:dd] : nil;
-    bool ok = false;
-    if (input && output && (!separable || intermediate)) {
-      [input replaceRegion:MTLRegionMake2D(0, 0, sw, sh)
-               mipmapLevel:0 withBytes:src bytesPerRow:pitch];
-      id<MTLCommandBuffer> command = [vox_shadow_queue commandBuffer];
-      int info[2] = {count, direction};
-      bool encoded = render ? vox_shadow_encode_render(command, input, output, mapping, pairs, info)
-                            : vox_shadow_encode_compute(command, input, intermediate ?: output, mapping, pairs, info);
-      // Resolve the first axis to premultiplied RGBA8 before sampling the
-      // second, with no intermediate CPU readback.
-      if (encoded && separable) {
-        info[1] = 1;
-        encoded = vox_shadow_encode_compute(command, intermediate, output, mapping, pairs, info);
-      }
-      if (encoded) {
-        [command commit];
-        [command waitUntilCompleted];
-        ok = command.status == MTLCommandBufferStatusCompleted;
-      }
-      if (ok) {
-        [output getBytes:dst bytesPerRow:dw * channels fromRegion:MTLRegionMake2D(0, 0, dw, dh) mipmapLevel:0];
-      }
+    if (!input) return 0;
+    [input replaceRegion:MTLRegionMake2D(0, 0, sw, sh)
+             mipmapLevel:0 withBytes:src bytesPerRow:pitch];
+    // Each pass resolves to bytes before the next pass samples it. The
+    // command buffer retains intermediate textures through completion.
+    id<MTLCommandBuffer> command = [vox_shadow_queue commandBuffer];
+    bool ok = command != nil;
+    for (int i = 0; ok && i < length; i++) {
+      VoxBlurPass *pass = &passes[i];
+      MTLTextureDescriptor *dd = [MTLTextureDescriptor
+          texture2DDescriptorWithPixelFormat:format
+                                       width:pass->width
+                                      height:pass->height
+                                   mipmapped:NO];
+      dd.usage = render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
+      if (i + 1 < length) dd.usage |= MTLTextureUsageShaderRead;
+      dd.storageMode = i + 1 < length ? MTLStorageModePrivate : MTLStorageModeShared;
+      id<MTLTexture> output = [vox_shadow_device newTextureWithDescriptor:dd];
+      int info[2] = {pass->count, pass->direction};
+      ok = output && (render
+          ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info)
+          : vox_shadow_encode_compute(command, input, output, pass->mapping, pairs, info));
+      VOX_SHADOW_RELEASE(input);
+      input = output;
     }
-    VOX_SHADOW_RELEASE(intermediate);
+    if (ok) {
+      [command commit];
+      [command waitUntilCompleted];
+      ok = command.status == MTLCommandBufferStatusCompleted;
+    }
+    if (ok) {
+      [input getBytes:dst bytesPerRow:input.width * channels
+           fromRegion:MTLRegionMake2D(0, 0, input.width, input.height) mipmapLevel:0];
+    }
     VOX_SHADOW_RELEASE(input);
-    VOX_SHADOW_RELEASE(output);
     return ok;
   }
 }
@@ -185,12 +193,6 @@ static int vox_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
 static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
                                   int count, int direction) {
-  return vox_filter_pass(src, sw, sh, dst, dw, dh, mapping, pairs, count, direction, 1, sw);
-}
-
-static int vox_color_blur_pass(uint8_t *src, int width, int height, int pitch, uint8_t *dst,
-                               float *weights, int count, int direction) {
-  float identity[] = {1, 1, 0, 0};
-  return vox_filter_pass(src, width, height, dst, width, height, identity, weights,
-                         count, direction, 4, pitch);
+  VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}};
+  return vox_filter_passes(src, sw, sh, sw, dst, pairs, &pass, 1, 1);
 }

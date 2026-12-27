@@ -3130,7 +3130,8 @@ void native_begin_spatial_css_filter_layer(float width, float height) {
 
 void native_end_css_filter_layer(void);
 
-extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float);
+extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float,
+	int32_t, int32_t, int32_t, int32_t);
 
 // Only consume an isolated, pixel-aligned CSS blur after its independent
 // output image is ready. Core Image can retry from the untouched layer.
@@ -3145,7 +3146,7 @@ int32_t native_try_end_chromium_blur(void) {
 		return 0;
 	CGFloat scale = layer->scale;
 	float sigma = layer->operations[0].first * scale;
-	if (!(sigma >= 0.03f && sigma <= 4) || !(scale >= 1 && scale == floor(scale))) return 0;
+	if (!(sigma >= 0.03f && sigma <= 64) || !(scale >= 1 && scale == floor(scale))) return 0;
 	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
 	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
 		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return 0;
@@ -3170,6 +3171,7 @@ int32_t native_try_end_chromium_blur(void) {
 		&left, &top, &right, &bottom)) return 0;
 	// Retain the full kernel support on all sides. The Metal sampler
 	// supplies transparent black where the source reaches a canvas edge.
+	int ink_x = left, ink_y = top, ink_width = right - left, ink_height = bottom - top;
 	int pad = (int)ceilf(3 * sigma);
 	left = MAX(0, left - pad);
 	top = MAX(0, top - pad);
@@ -3181,7 +3183,7 @@ int32_t native_try_end_chromium_blur(void) {
 	if (!data) return 0;
 	CFDataSetLength(data, w * h * 4);
 	int drawn = vox_document_color_blur(pixels + top * pitch + left * 4, w, h, (int)pitch,
-		CFDataGetMutableBytePtr(data), sigma);
+		CFDataGetMutableBytePtr(data), sigma, ink_x - left, ink_y - top, ink_width, ink_height);
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;
 	CFRelease(data);
 	CGImageRef image = provider ? CGImageCreate(w, h, 8, 32, w * 4, color, info,

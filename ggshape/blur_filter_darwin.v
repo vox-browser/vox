@@ -9,28 +9,93 @@ import platform
 #include "@DIR/blur_filter_darwin.m"
 
 fn C.vox_shadow_filter_pass(&u8, i32, i32, &u8, i32, i32, &f32, &f32, i32, i32) i32
-fn C.vox_color_blur_pass(&u8, i32, i32, i32, &u8, &f32, i32, i32) i32
+fn C.vox_filter_passes(&u8, i32, i32, i32, &u8, &f32, &C.VoxBlurPass, i32, i32) i32
 fn C.expf(f32) f32
 
+@[typedef]
+struct C.VoxBlurPass {
+	width     i32
+	height    i32
+	count     i32
+	direction i32
+	mapping   [4]f32
+}
+
+// The mask and color filters use the same sequence of half-size steps,
+// folding a near-identity final resize into the preceding step.
+fn blur_downsample_steps(scale f32) int {
+	mut steps := 0
+	mut power := f32(1)
+	for power < f32(1) / scale {
+		power *= 2
+		steps++
+	}
+	if steps > 0 {
+		last_scale := scale * (power * f32(0.5))
+		if last_scale >= (if steps == 1 { f32(0.999) } else { f32(0.9) }) { steps-- }
+	}
+	return steps
+}
+
 // A single CSS blur on premultiplied sRGB pixels. All channels use the
-// same weights, so the byte order may be RGBA or BGRA. Larger sigmas need
-// downsampling and stay on the platform filter path.
+// same weights, so the byte order may be RGBA or BGRA.
 @[export: 'vox_document_color_blur']
-fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32) i32 {
+fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32,
+	ink_x i32, ink_y i32, ink_width i32, ink_height i32) i32 {
 	if src == unsafe { nil } || dst == unsafe { nil } || width <= 0 || height <= 0
 		|| width > 16384 || height > 16384 || pitch < width * 4
-		|| !(sigma >= 0.03 && sigma <= 4) || C.pthread_main_np() == 0 {
+		|| !(sigma >= 0.03 && sigma <= 64) || ink_x < 0 || ink_y < 0 || ink_width <= 0
+		|| ink_height <= 0 || ink_width > width - ink_x || ink_height > height - ink_y
+		|| C.pthread_main_np() == 0 {
 		return 0
 	}
 	work := platform.begin_thread_scratch('CSS blur kernel')
 	defer { work.finish() }
+	mut passes := []C.VoxBlurPass{cap: 7}
+	identity := [f32(1), 1, 0, 0]!
 	radius := int(math.ceil(f64(f32(3) * sigma)))
 	if radius <= 2 {
 		kernel, count := shadow_small_kernel(sigma, radius)
-		return C.vox_color_blur_pass(src, width, height, pitch, dst, &kernel[0], i32(count), 2)
+		passes << C.VoxBlurPass{width, height, i32(count), 2, identity}
+		return C.vox_filter_passes(src, width, height, pitch, dst, &kernel[0], passes.data, i32(passes.len), 4)
 	}
-	pairs, count := shadow_linear_kernel(sigma)
-	return C.vox_color_blur_pass(src, width, height, pitch, dst, &pairs[0], i32(count), 0)
+
+	// Center each downsample on the original ink. Rounding the previous
+	// pass's padded dimensions again can add an extra row of partial
+	// coverage, especially when the first resize has an odd extent.
+	scale := if sigma > 4 { f32(4) / sigma } else { f32(1) }
+	mut steps := blur_downsample_steps(scale)
+	cx := f32(ink_x) + f32(ink_width) * .5
+	cy := f32(ink_y) + f32(ink_height) * .5
+	mut x, mut y := cx, cy
+	mut current := f32(1)
+	for steps > 0 {
+		next := if steps > 1 { current * f32(.5) } else { scale }
+		ratio := current / next
+		nx := f32(math.ceil(f64(f32(ink_width) * next * .5)))
+		ny := f32(math.ceil(f64(f32(ink_height) * next * .5)))
+		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, [
+			ratio, ratio, x - nx * ratio, y - ny * ratio,
+		]!}
+		current, x, y = next, nx, ny
+		steps--
+	}
+
+	// Expand the downsampled image by the kernel support once. The
+	// vertical pass reads the already expanded horizontal result.
+	low_sigma := math.min(sigma, f32(4))
+	pairs, count := shadow_linear_kernel(low_sigma)
+	pad := if current < 1 { i32(math.ceil(f64(3 * low_sigma))) } else { i32(0) }
+	w := if current < 1 { 2 * (i32(x) + pad) } else { width }
+	h := if current < 1 { 2 * (i32(y) + pad) } else { height }
+	passes << C.VoxBlurPass{w, h, i32(count), 0, [f32(1), 1, -f32(pad), -f32(pad)]!}
+	passes << C.VoxBlurPass{w, h, i32(count), 1, identity}
+	if current < 1 {
+		passes << C.VoxBlurPass{width, height, 0, 0, [
+			current, current, x + pad - cx * current, y + pad - cy * current,
+		]!}
+	}
+	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4)
 }
 
 struct ShadowMask {
@@ -285,17 +350,8 @@ fn shadow_filter_layer_with_path_matrix(shape &C.VoxGraphiteShape, width int, he
 	mut image := ShadowMask{alpha, source_width, source_height}
 	mut bounds := original
 	mut pixels := original
-	mut steps := 0
-	mut power := f32(1)
 	scale := if sigma > 4 { f32(4) / sigma } else { f32(1) }
-	for power < f32(1) / scale {
-		power *= 2
-		steps++
-	}
-	if steps > 0 {
-		last_scale := scale * (power * f32(0.5))
-		if last_scale >= (if steps == 1 { f32(0.999) } else { f32(0.9) }) { steps-- }
-	}
+	mut steps := blur_downsample_steps(scale)
 	for steps > 0 {
 		sx := if steps > 1 {
 			f32(0.5)
