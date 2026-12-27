@@ -43,8 +43,7 @@ fn (mut app BrowserApp) draw_chromium_svg_background_viewport(source &layout.Pai
 		if !chromium_svg_background_viewport_outer_supported(source)
 			|| !app.ctx.native_rendering || app.document == unsafe { nil }
 			|| app.document.font_rendering_policy() != .chromium
-			|| commands.len == 0 || commands.len > 32768
-			|| !chromium_svg_background_viewport_uses_msaa(commands) {
+			|| commands.len == 0 || commands.len > 32768 {
 			return false
 		}
 		w, h := replay.content_width(), replay.content_height()
@@ -54,6 +53,21 @@ fn (mut app BrowserApp) draw_chromium_svg_background_viewport(source &layout.Pai
 		m := svg_background_positive_axis_matrix(replay.transform) or { return false }
 		if m.any(!math.is_finite(it)) { return false }
 		mut paths := []C.VoxGraphitePath{cap: commands.len}
+		if commands.any(it.svg_data != unsafe { nil } && (it.svg_data.svg_gradient_data != none
+			|| it.stroke_color != '')) {
+			mut stop_storage := [][]f32{}
+			for command in commands {
+				if !chromium_svg_unclipped_image_path(&command)
+					|| !app.paint_colors.append_chromium_svg_paints(&command, 1, mut paths,
+						mut stop_storage) { return false }
+			}
+			outer := [f32(m[0]), f32(m[1]), f32(m[2]), f32(m[3]), f32(m[4]), f32(m[5])]!
+			app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))
+			return C.native_draw_svg_path_batch(paths.data, paths.len, &outer[0], 0, 0,
+				f32(w), f32(h), page_x, page_y, f32(scroll_y), f32(app.ctx.width),
+				f32(app.ctx.height), unsafe { nil }, 0, int(ChromiumSVGSurface.image)) != 0
+		}
+		if !chromium_svg_background_viewport_uses_msaa(commands) { return false }
 		for command in commands {
 			mut path := chromium_svg_background_viewport_path(&command, w, h) or { return false }
 			color := app.paint_colors.color_with_retained(command.color, 1, command.retained_svg_fill_color())

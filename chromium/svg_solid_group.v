@@ -324,6 +324,19 @@ fn chromium_svg_layout_stroke(command &layout.PaintCommand, scale f64) layout.Pa
 	}
 }
 
+fn (mut colors PaintColorCache) append_chromium_svg_scaled_paints(command &layout.PaintCommand,
+	opacity f64, scale f64, mut paths []C.VoxGraphitePath, mut stop_storage [][]f32,
+	mut dash_storage [][]f64) bool {
+	if scale != 1 && command.svg_data.non_scaling_stroke {
+		scaled := chromium_svg_layout_stroke(command, scale)
+		if scaled.svg_data.stroke_dasharray.len > 0 {
+			dash_storage << scaled.svg_data.stroke_dasharray
+		}
+		return colors.append_chromium_svg_paints(&scaled, opacity, mut paths, mut stop_storage)
+	}
+	return colors.append_chromium_svg_paints(command, opacity, mut paths, mut stop_storage)
+}
+
 fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 	start int, end int, page_x f32, page_y f32, opacity f64, clips [][12]f32, surface ChromiumSVGSurface) int {
 	$if macos {
@@ -375,15 +388,8 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 				}
 				continue
 			}
-			if scale != 1 && command.svg_data.non_scaling_stroke {
-				scaled := chromium_svg_layout_stroke(command, scale)
-				if scaled.svg_data.stroke_dasharray.len > 0 {
-					dash_storage << scaled.svg_data.stroke_dasharray
-				}
-				if !app.paint_colors.append_chromium_svg_paints(&scaled, paint_opacity, mut paths,
-					mut stop_storage) { return start }
-			} else if !app.paint_colors.append_chromium_svg_paints(command, paint_opacity, mut paths,
-				mut stop_storage) { return start }
+			if !app.paint_colors.append_chromium_svg_scaled_paints(command, paint_opacity, scale,
+				mut paths, mut stop_storage, mut dash_storage) { return start }
 		}
 		app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))
 		identity := [f32(1), 0, 0, 1, 0, 0]!

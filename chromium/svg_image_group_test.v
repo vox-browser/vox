@@ -113,3 +113,36 @@ fn test_vector_image_masks_require_balanced_identity_and_rectangular_geometry() 
 		}, path, end]
 	})
 }
+
+fn test_vector_image_keeps_gradient_stroke_order_and_non_scaling_dash_lengths() {
+	image, mut document := svg_image_group_test_image('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+		<defs><linearGradient id="a"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>
+		<path d="M2 2H22V22H2Z" fill="url(#a)" fill-opacity=".625" stroke="#112233"
+			stroke-width="2.25" paint-order="stroke" vector-effect="non-scaling-stroke"
+			stroke-dasharray="3.25 1.75" stroke-dashoffset=".5"/></svg>')
+	defer { document.finalize() }
+	assert image.nested_viewport_commands.len == 1
+	assert chromium_svg_image_can_share_recording(image)
+	path := &image.nested_viewport_commands[0]
+	assert chromium_svg_unclipped_image_path(path)
+	mut colors := PaintColorCache{}
+	mut paints := []C.VoxGraphitePath{}
+	mut stops := [][]f32{}
+	mut dashes := [][]f64{}
+	assert colors.append_chromium_svg_scaled_paints(path, 1, 2, mut paints, mut stops, mut dashes)
+	assert paints.len == 2
+	assert paints[0].stroke == 1 && paints[0].non_scaling_stroke == 1
+	assert paints[0].stroke_width == 4.5 && paints[0].dash_offset == 1
+	assert paints[0].dash_count == 2 && dashes == [[f64(6.5), 3.5]]
+	assert paints[1].gradient == 1 && paints[1].opacity == .625
+	assert paints[1].dash_count == 0 && stops.len == 1
+	assert path.svg_data.stroke_dasharray == [f64(3.25), 1.75]
+	for invalid in [layout.PaintCommand{ ...*path, has_clip: true },
+		layout.PaintCommand{ ...*path, group_opacity: .75 },
+		layout.PaintCommand{ ...*path, blur: 1 }] {
+		assert !chromium_svg_image_can_share_recording(layout.PaintCommand{
+			...image
+			nested_viewport_commands: [invalid]
+		})
+	}
+}

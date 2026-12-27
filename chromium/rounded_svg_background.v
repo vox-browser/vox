@@ -200,7 +200,7 @@ fn (mut app BrowserApp) draw_chromium_rounded_svg_background(command &layout.Pai
 		bounds := painting.Rect{image.image_clip_x, image.image_clip_y, image.image_clip_width, image.image_clip_height}
 		plan := painting.background_tile_plan(layer,
 			painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, bounds)
-		if plan.repeat_x || plan.repeat_y { return false }
+		if !chromium_svg_background_single_picture(plan, bounds) { return false }
 		replay := chromium_svg_background_replay(plan.first_tile, normalized_paint_transform(command.transform))
 		origin_x := math.floor(plan.first_tile.x + .5)
 		origin_y := math.floor(plan.first_tile.y + .5)
@@ -246,6 +246,7 @@ fn (mut app BrowserApp) draw_chromium_rounded_svg_background(command &layout.Pai
 				alpha:             color.a
 			}
 		}
+		mut stop_storage := [][]f32{}
 		mut masks := []painting.Rect{}
 		for nested in commands {
 			if nested.kind == 'begin_svg_mask_layer' {
@@ -255,6 +256,11 @@ fn (mut app BrowserApp) draw_chromium_rounded_svg_background(command &layout.Pai
 			if nested.kind == 'end_svg_mask_layer' {
 				if masks.len == 0 { return false }
 				masks.delete_last()
+				continue
+			}
+			if masks.len == 0 && chromium_svg_unclipped_image_path(&nested) {
+				if !app.paint_colors.append_chromium_svg_paints(&nested, 1, mut paths,
+					mut stop_storage) { return false }
 				continue
 			}
 			mut path := chromium_svg_background_path_clips(&nested, masks) or { return false }

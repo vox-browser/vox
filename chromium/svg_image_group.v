@@ -79,7 +79,14 @@ fn chromium_svg_image_mask_boundary(command &layout.PaintCommand) bool {
 		&& normalized_paint_transform(command.transform) == [f64(1), 0, 0, 1, 0, 0]!
 }
 
-// Solid images, including balanced rectangular clipPaths, can share one GPU
+// The image viewport clips the whole batch. Author clips and masks still
+// require the narrower rectangular clip conversion below.
+fn chromium_svg_unclipped_image_path(path &layout.PaintCommand) bool {
+	return !path.has_clip && path.clip_list == unsafe { nil }
+		&& chromium_svg_batch_paint_supported(path, 1)
+}
+
+// Vector images, including balanced rectangular clipPaths, can share one GPU
 // recording. Effects and nonrectangular masks retain their ordinary replay.
 fn chromium_svg_image_can_share_recording(command layout.PaintCommand) bool {
 	if command.opacity != 1 || command.group_opacity != 1 || command.nested_viewport_commands.len == 0
@@ -115,6 +122,10 @@ fn chromium_svg_image_can_share_recording(command layout.PaintCommand) bool {
 			masks.delete_last()
 			continue
 		}
+		if masks.len == 0 && chromium_svg_unclipped_image_path(&path) {
+			count++
+			continue
+		}
 		if path.kind != 'draw_svg_path' || path.opacity != 1 || path.group_opacity != 1
 			|| path.clip_outs.len > 0 || path.recording_clip != none {
 			return false
@@ -142,6 +153,9 @@ fn (mut app BrowserApp) draw_chromium_svg_image_group(command layout.PaintComman
 		}
 		mut paths := []C.VoxGraphitePath{cap: command.nested_viewport_commands.len * 2}
 		mut masks := []painting.Rect{}
+		mut stop_storage := [][]f32{}
+		mut dash_storage := [][]f64{}
+		scale := app.document.layout_coordinate_scale()
 		for nested in command.nested_viewport_commands {
 			if nested.kind == 'begin_svg_mask_layer' {
 				masks << svg_background_rectangular_clip(nested.mask_clip()) or { return false }
@@ -154,58 +168,13 @@ fn (mut app BrowserApp) draw_chromium_svg_image_group(command layout.PaintComman
 			// Keep the SVG recording local until the native raster origin is
 			// known. Casting a page translation to float first loses tiny
 			// viewBox alignment offsets, even after that translation is removed.
-			path := nested
-			svg := path.svg()
-			clip := chromium_svg_image_path_clip(&path, masks) or { return false }
-			matrix := multiply_paint_transforms(path.transform, svg.path_transform)
-			order := if svg.stroke_first { [1, 0] } else { [0, 1] }
-			for part in order {
-				if part == 0 && path.color == '' {
-					continue
-				}
-				if part == 1 && (path.stroke_color == '' || path.stroke_width <= 0) {
-					continue
-				}
-				color := if part == 0 {
-					app.paint_colors.color_with_retained(path.color, 1,
-						path.retained_svg_fill_color())
-				} else {
-					app.paint_colors.color_with_retained(path.stroke_color, 1,
-						path.retained_svg_stroke_color())
-				}
-				precise := path.retained_svg_solid_components(part != 0)
-				components := precise or {
-					[f64(color.r) / 255, f64(color.g) / 255, f64(color.b) / 255, f64(color.a) / 255]!
-				}
-				paths << C.VoxGraphitePath{
-					matrix:             [f32(matrix[0]), f32(matrix[2]), f32(matrix[4]),
-						f32(matrix[1]), f32(matrix[3]), f32(matrix[5]), f32(0), f32(0), f32(1)]!
-					segments:           svg.path_data.data
-					segment_count:      svg.path_data.len / layout.compatibility_clip_path_segment_stride
-					even_odd:           int(svg.fill_even_odd)
-					red:                color.r
-					green:              color.g
-					blue:               color.b
-					alpha:              color.a
-					stroke:             part
-					line_cap:           svg.stroke_linecap
-					line_join:          svg.stroke_linejoin
-					non_scaling_stroke: int(svg.non_scaling_stroke)
-					stroke_width:       f32(path.stroke_width * if svg.non_scaling_stroke {
-						app.document.layout_coordinate_scale()
-					} else {
-						1.0
-					})
-					miter_limit:        f32(svg.stroke_miterlimit)
-					has_float_alpha:    1
-					has_float_color:    int(precise != none)
-					float_color:        [f32(components[0]), f32(components[1]), f32(components[2]),
-						f32(components[3])]!
-					opacity:            f32(chromium_svg_solid_paint_alpha(&path, part != 0, color.a) *
-						if part == 0 { svg.fill_opacity } else { svg.stroke_opacity })
-					has_clip:           clip.has_clip
-					clip:               clip.clip
-				}
+			clip := chromium_svg_image_path_clip(&nested, masks) or { return false }
+			first := paths.len
+			if !app.paint_colors.append_chromium_svg_scaled_paints(&nested, 1, scale, mut paths,
+				mut stop_storage, mut dash_storage) { return false }
+			for index in first .. paths.len {
+				paths[index].has_clip = clip.has_clip
+				paths[index].clip = clip.clip
 			}
 		}
 		matrix := multiply_paint_transforms(command.transform,
