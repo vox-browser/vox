@@ -465,6 +465,7 @@ mut:
 	sampled_background_tiles            [4]SampledBackgroundTile
 	next_sampled_background_tile        int
 	jpeg_decode_history                 yuv.JpegDecodeHistory
+	png_background_history              PngBackgroundHistory
 	force_dark_image_states             map[string]int
 	force_dark_image_bitmaps            map[string]&dom.Bitmap_
 	force_dark_images                   map[string]&gg.Image
@@ -7485,7 +7486,15 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					local := chromium_background_local_origin(destination, source, device_clip, matrix, image.width, image.height,
 						app.chromium_background_uses_local_origin)
 					if scaling_mode != .nearest_neighbor && !command.apply_force_dark_to_image {
-						if tile := app.sampled_background_tile(image, image_data.image_url, source, destination) {
+						// A rounded draw that fills its paint rect keeps the tile's mip filter.
+						// Compare against the unsnapped box so fractional subsets stay strict.
+						strict := if tile_clip_radii.any(it != 0) {
+							box := image_data.background_paint_rect()
+							box.width != destination.width || box.height != destination.height
+						} else {
+							!single.unclamped_source
+						}
+						if tile := app.sampled_background_tile(image, image_data.image_url, source, destination, strict) {
 							image = tile
 							source = painting.Rect{0, 0, destination.width, destination.height}
 						}
