@@ -220,6 +220,47 @@ fn test_full_resolution_blur_passes_its_kernel_bounds_to_the_next_grid() {
 	}
 }
 
+fn test_full_resolution_shadow_passes_its_kernel_bounds_to_the_next_grid() {
+	// A 4.001px shadow reserves 13px for the blur but only paints 12px.
+	// The spare row must not shift the following blur at the tile boundary.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 4.01},
+		C.NativeCSSFilterOperation{kind: 1, first: 2, second: 3, third: 4.001,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1},
+	]
+	mut dst := []u8{len: 122 * 110 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 122, 110, 0, ops.data, 2,
+		1, 29, 19, 170, 832, 256, 1, 3, dst.data) == 1
+	for sample in [[89, 203], [94, 205], [95, 205]] {
+		p := ((255 - 170) * 122 + sample[0] - 19) * 4
+		assert math.abs(int(dst[p]) - sample[1]) <= 1, 'red=${dst[p]}'
+	}
+}
+
+fn test_skipped_resize_resolves_before_shadow_tint_and_composite() {
+	// Chromium renders 4 and 4.001 identically. Align their different
+	// padding so even a one-level rounding change is visible.
+	src := split_blur_rectangle()
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: 2, second: 3, third: 4,
+		red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1}
+	near := C.NativeCSSFilterOperation{
+		...shadow
+		third: 4.001
+	}
+	mut regular := []u8{len: 94 * 82 * 4}
+	mut skipped := []u8{len: 96 * 84 * 4}
+	assert draw_document_blur_chain(src.data, 256, regular.data, 94, 82, 0, &shadow, 1,
+		1, 15, 33, 34, 832, 256, 1, 3, unsafe { nil }) == 1
+	assert draw_document_blur_chain(src.data, 256, skipped.data, 96, 84, 0, &near, 1,
+		1, 16, 32, 33, 832, 256, 1, 3, unsafe { nil }) == 1
+	for y in 0 .. 82 {
+		a := y * 94 * 4
+		b := ((y + 1) * 96 + 1) * 4
+		assert regular[a..a + 94 * 4] == skipped[b..b + 94 * 4], 'row=${y}'
+	}
+}
+
 fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
 	// A 64x52 split rectangle at (48,49) with 30px of filter padding.
 	src := split_blur_rectangle()

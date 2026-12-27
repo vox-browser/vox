@@ -209,7 +209,7 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 				// A full-resolution pass can leave unused padding. In
 				// particular, a skipped near-identity resize uses sigma 4.
 				// Carry the actual ink into the next sampling grid.
-				radius := int(math.ceil(f64(3 * math.min(sigma, f32(4)))))
+				radius := ggshape.color_blur_kernel_radius(sigma)
 				left, right = ink_left - radius, ink_right + radius
 				top, bottom = ink_top - radius, ink_bottom + radius
 				break

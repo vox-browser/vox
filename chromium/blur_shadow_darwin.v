@@ -136,7 +136,7 @@ fn (tile FilterTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink Blu
 	scale := tile.scale
 	dx, dy := shadow_device_offset(op, scale)
 	sigma := op.third * scale
-	radius := int(math.ceil(f64(3 * sigma)))
+	radius := ggshape.color_blur_kernel_radius(sigma)
 	left := math.max(sx, math.max(ink.left, request.left))
 	right := math.min(sx + int(width), math.min(ink.right, request.right))
 	top := math.max(sy, math.max(ink.top, request.top))

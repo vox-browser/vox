@@ -45,6 +45,12 @@ pub fn color_blur_downsamples(sigma f32) bool {
 	return sigma > 4 && sigma <= 64 && blur_downsample_steps(f32(4) / sigma) > 0
 }
 
+// The kernel runs at sigma <= 4 even when a near-identity resize is
+// skipped. Its support can be smaller than the reserved layer padding.
+pub fn color_blur_kernel_radius(sigma f32) int {
+	return int(math.ceil(f64(3 * math.min(sigma, f32(4)))))
+}
+
 @[params]
 pub struct ColorBlurRows {
 pub:
@@ -101,11 +107,12 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	sigma := stages[0].sigma
 	mut passes := []C.VoxBlurPass{cap: 6 * stages.len + 1}
 	identity := [f32(1), 1, 0, 0]!
-	radius := int(math.ceil(f64(f32(3) * sigma)))
+	wide := color_blur_downsamples(sigma)
+	radius := color_blur_kernel_radius(sigma)
 	pairs, count := color_blur_kernel(sigma, radius)
 	if radius <= 2 {
 		passes << C.VoxBlurPass{width, height, i32(count), 2, identity, unsafe { nil }, 0}
-	} else if !color_blur_downsamples(sigma) {
+	} else if !wide {
 		passes << C.VoxBlurPass{width, height, i32(count), 0, identity, unsafe { nil }, 0}
 		passes << C.VoxBlurPass{width, height, i32(count), 1, identity, unsafe { nil }, 0}
 	} else {
@@ -121,7 +128,7 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	}
 	// Full-resolution blurs resolve to bytes before compositing the two
 	// shadow layers. Wide blurs already end in a separate resample.
-	if rows.backdrop != unsafe { nil } && sigma <= 4 {
+	if rows.backdrop != unsafe { nil } && !wide {
 		passes << C.VoxBlurPass{width, height, 0, 0, identity, unsafe { nil }, 0}
 	}
 	passes[passes.len - 1].matrices = rows.matrices.data
