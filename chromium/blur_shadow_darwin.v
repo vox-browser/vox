@@ -3,18 +3,21 @@ module main
 import math
 import platform
 
-// Keep fractional translations on the general filter path. An integer
-// offset lets each branch read and write the same destination pixel grid.
+// Chromium floors each signed offset after device scaling. Use the same
+// translation for padding, tile selection and the destination origin.
+fn shadow_device_offset(op &C.NativeCSSFilterOperation, scale f32) (i32, i32) {
+	return i32(math.floor(op.first * scale)), i32(math.floor(op.second * scale))
+}
+
 @[export: 'vox_document_shadow_padding']
 fn document_shadow_padding(op &C.NativeCSSFilterOperation, scale f32) i32 {
-	x, y := op.first * scale, op.second * scale
 	sigma := op.third * scale
-	offset := math.max(math.abs(x), math.abs(y))
-	if !(offset <= 1024 && x == math.floor(x) && y == math.floor(y))
+	if !(math.abs(op.first * scale) <= 1024 && math.abs(op.second * scale) <= 1024)
 		|| !(sigma == 0 || (sigma >= .03 && sigma <= 64)) {
 		return -1
 	}
-	return i32(offset) + i32(math.ceil(f64(3 * sigma)))
+	dx, dy := shadow_device_offset(op, scale)
+	return math.max(math.abs(dx), math.abs(dy)) + i32(math.ceil(f64(3 * sigma)))
 }
 
 // CSS drop-shadow paints two copies of its input. The translated copy
@@ -28,7 +31,7 @@ fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
 	work := platform.begin_thread_scratch('CSS drop shadow')
 	defer { work.finish() }
 	op := unsafe { operations[0] }
-	dx, dy := i32(op.first * scale), i32(op.second * scale)
+	dx, dy := shadow_device_offset(operations, scale)
 	stride := width * 4
 	unsafe { vmemset(dst, 0, int(height) * stride) }
 	if op.alpha > 0 {

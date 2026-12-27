@@ -267,10 +267,19 @@ fn test_blurred_shadow_preserves_the_source_and_uses_the_shifted_tile_grid() {
 	}
 }
 
-fn test_drop_shadow_requires_pixel_aligned_offsets_and_an_isolated_rgba_output() {
-	shadow := C.NativeCSSFilterOperation{kind: 1, first: -2.5, second: 1, third: 1, alpha: 1}
-	assert document_shadow_padding(&shadow, 1) == -1
+fn test_drop_shadow_floors_signed_offsets_after_scaling() {
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: 2.5, second: -2.25, third: 1, alpha: 1}
+	x, y := shadow_device_offset(&shadow, 1)
+	assert x == 2 && y == -3
+	assert document_shadow_padding(&shadow, 1) == 6
+	tx, ty := shadow_device_offset(&shadow, 2)
+	assert tx == 5 && ty == -5
 	assert document_shadow_padding(&shadow, 2) == 11
+	assert document_shadow_padding(&C.NativeCSSFilterOperation{first: -1024.5, third: 1}, 1) == -1
+}
+
+fn test_drop_shadow_requires_an_isolated_rgba_output() {
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: -2.5, second: 1, third: 1, alpha: 1}
 	src := split_blur_rectangle()
 	mut dst := []u8{len: 86 * 74 * 4, init: 31}
 	assert draw_document_blur_chain(src.data, 256, dst.data, 86, 74, 0, &shadow, 1,

@@ -1328,11 +1328,24 @@ fn transform_svg_pattern_offset(offset ?&painting.SVGPatternOffset,
 	return &painting.SVGPatternOffset{...projected}
 }
 
+fn resolved_shadow_length(value css.StyleValue, chromium bool) f64 {
+	length := css.Length.from_style_value_logic(value, none)
+	// Chromium snaps the translation in device pixels. Rounding to the
+	// layout grid first can move an offset across a whole-pixel boundary.
+	if chromium { return length.absolute_length_to_px_without_rounding() }
+	return length.absolute_length_to_px().to_double()
+}
+
 fn resolve_css_filter(computed_filter css.Filter, computed &css.ComputedValues,
 	color_context css.ColorResolutionContext,
 	element ?&dom.Element, bounds ?painting.Rect, pattern_target ?SVGPatternFilterTarget) painting.ResolvedCSSFilter {
 	if !computed_filter.has_filters() {
 		return painting.ResolvedCSSFilter{}
+	}
+	chromium := if owner := element {
+		owner.document().font_rendering_policy() == .chromium
+	} else {
+		false
 	}
 	mut operations := []painting.ResolvedFilterOperation{}
 	mut svg_filter := ?painting.GfxFilter(none)
@@ -1343,11 +1356,6 @@ fn resolve_css_filter(computed_filter css.Filter, computed &css.ComputedValues,
 				// Chromium uses the computed standard deviation directly. Snapping
 				// it to layout pixels changes the sampling grid for wide blurs.
 				radius := filter_operation.resolved_radius()
-				chromium := if owner := element {
-					owner.document().font_rendering_policy() == .chromium
-				} else {
-					false
-				}
 				operations << painting.BlurFilter{
 					radius: if chromium { radius } else { css.CSSPixels.nearest_value_for(radius).to_double() }
 				}
@@ -1360,10 +1368,10 @@ fn resolve_css_filter(computed_filter css.Filter, computed &css.ComputedValues,
 					fallback_color
 				}
 				operations << painting.DropShadowFilter{
-					offset_x: css.Length.from_style_value_logic(filter_operation.offset_x, none).absolute_length_to_px().to_double()
-					offset_y: css.Length.from_style_value_logic(filter_operation.offset_y, none).absolute_length_to_px().to_double()
+					offset_x: resolved_shadow_length(filter_operation.offset_x, chromium)
+					offset_y: resolved_shadow_length(filter_operation.offset_y, chromium)
 					radius: if radius := filter_operation.radius {
-						css.Length.from_style_value_logic(radius, none).absolute_length_to_px().to_double()
+						resolved_shadow_length(radius, chromium)
 					} else {
 						0
 					}
