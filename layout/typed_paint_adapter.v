@@ -1340,8 +1340,16 @@ fn resolve_css_filter(computed_filter css.Filter, computed &css.ComputedValues,
 	for filter_operation in computed_filter.filters() {
 		match filter_operation {
 			css.FilterOperationBlur {
+				// Chromium uses the computed standard deviation directly. Snapping
+				// it to layout pixels changes the sampling grid for wide blurs.
+				radius := filter_operation.resolved_radius()
+				chromium := if owner := element {
+					owner.document().font_rendering_policy() == .chromium
+				} else {
+					false
+				}
 				operations << painting.BlurFilter{
-					radius: css.CSSPixels.nearest_value_for(filter_operation.resolved_radius()).to_double()
+					radius: if chromium { radius } else { css.CSSPixels.nearest_value_for(radius).to_double() }
 				}
 			}
 			css.FilterOperationDropShadow {

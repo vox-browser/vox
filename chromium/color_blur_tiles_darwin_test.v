@@ -192,8 +192,7 @@ fn test_outer_opacity_is_applied_once_after_both_wide_blurs() {
 	}
 }
 
-fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
-	// A 64x52 split rectangle at (48,49) with 30px of filter padding.
+fn split_blur_rectangle() []u8 {
 	mut src := []u8{len: 64 * 52 * 4}
 	for i in 0 .. 64 * 52 {
 		rgba := if i % 64 < 32 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
@@ -201,6 +200,29 @@ fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
 			src[4 * i + c] = rgba[c]
 		}
 	}
+	return src
+}
+
+fn test_full_resolution_blur_passes_its_kernel_bounds_to_the_next_grid() {
+	// At (48,199) the second tile sees only the bottom of the rectangle.
+	// The first blur reserves 13px but its full-resolution kernel reaches
+	// only 12px. Including the spare row shifts the second grid by half a pixel.
+	src := split_blur_rectangle()
+	ops := [C.NativeCSSFilterOperation{kind: 0, first: 4.01},
+		C.NativeCSSFilterOperation{kind: 0, first: 4.001}]
+	mut dst := []u8{len: 116 * 104 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 116, 104, 0, ops.data, 2,
+		1, 26, 22, 173, 832, 256, 1, 3, dst.data) == 1
+	// Chromium's red channel over white at the clipped edge.
+	for sample in [[53, 257, 233], [69, 259, 242], [60, 260, 246]] {
+		p := ((sample[1] - 173) * 116 + sample[0] - 22) * 4
+		assert math.abs(int(dst[p]) - sample[2]) <= 1, 'red=${dst[p]}'
+	}
+}
+
+fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
+	// A 64x52 split rectangle at (48,49) with 30px of filter padding.
+	src := split_blur_rectangle()
 	for index, kind in [painting.ColorFilterType.brightness, painting.ColorFilterType.opacity] {
 		amount := if index == 0 { f32(1.7) } else { f32(.5) }
 		ops := [

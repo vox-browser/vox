@@ -94,6 +94,8 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 	sx int, sy int, bgra i32,
 	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int, backdrop &u8, backdrop_pitch i32) bool {
 	mut remaining := pad
+	mut left, mut right := pad, x.size - pad
+	mut top, mut bottom := pad, y.size - pad
 	mut stages := []ggshape.ColorBlurStage{cap: count}
 	mut stop := count
 	for stop > 0 {
@@ -108,8 +110,6 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 		if begin == 0 { break }
 		stages.clear()
 		stop = begin
-		mut left, mut right := remaining, x.size - remaining
-		mut top, mut bottom := remaining, y.size - remaining
 		for stop > 0 {
 			// A color filter between two reduced grids maps the sample
 			// read by the next blur, before that sample is stored as bytes.
@@ -138,7 +138,15 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 			stages << stage
 			stop = next - 1
 			remaining -= int(math.ceil(f64(3 * sigma)))
-			if !wide { break }
+			if !wide {
+				// A full-resolution pass can leave unused padding. In
+				// particular, a skipped near-identity resize uses sigma 4.
+				// Carry the actual ink into the next sampling grid.
+				radius := int(math.ceil(f64(3 * math.min(sigma, f32(4)))))
+				left, right = ink_left - radius, ink_right + radius
+				top, bottom = ink_top - radius, ink_bottom + radius
+				break
+			}
 			dx := ggshape.wide_blur_outset(stage.ink_width, sigma)
 			dy := ggshape.wide_blur_outset(stage.ink_height, sigma)
 			left, right = ink_left - dx, ink_right + dx
