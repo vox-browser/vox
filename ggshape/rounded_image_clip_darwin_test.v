@@ -68,16 +68,62 @@ fn test_rounded_overflow_keeps_fractional_scaled_and_large_clips_on_the_path() {
 
 fn test_rounded_clip_cache_reuses_slots_after_many_distinct_sizes() {
 	mut pixels := []u8{len: 4096}
+	small := [8]f32{init: 3}
+	large := [8]f32{init: 10}
 	for size in 32 .. 49 {
-		assert document_rounded_image_clip_mask(pixels.data, i32(size), 16, 3) == 1
+		assert document_rounded_image_clip_mask(pixels.data, i32(size), 16, &small[0]) == 1
 	}
-	assert document_rounded_image_clip_mask(pixels.data, 64, 64, 10) == 1
+	assert document_rounded_image_clip_mask(pixels.data, 64, 64, &large[0]) == 1
 	first := pixels.clone()
 	next := rounded_image_clip_cache.next
 	pixels = []u8{len: 4096}
-	assert document_rounded_image_clip_mask(pixels.data, 64, 64, 10) == 1
+	assert document_rounded_image_clip_mask(pixels.data, 64, 64, &large[0]) == 1
 	assert rounded_image_clip_cache.next == next
 	assert pixels == first
 	assert pixels[0] == 0 && pixels[32 * 64 + 32] == 255
-	assert document_rounded_image_clip_mask(pixels.data, 0, 16, 3) == 0
+	assert document_rounded_image_clip_mask(pixels.data, 0, 16, &small[0]) == 0
+}
+
+fn C.vox_test_corner_clip(pixels &u8, size int, scale int, radii &f32, image int) int
+
+fn test_elliptical_clip_matches_chromium_and_keys_both_axes() {
+	mut pixels := []u8{len: 16 * 16 * 4}
+	mut radii := [f32(7), 3, 7, 3, 7, 3, 7, 3]!
+	assert C.vox_test_corner_clip(pixels.data, 16, 1, &radii[0], 0) == 1
+	// Chromium, black child on white with border-radius 7px / 3px.
+	assert pixels[2 * 4] == 176
+	assert pixels[32 * 4] == 30
+	first := pixels.clone()
+	radii[7] = 7
+	assert C.vox_test_corner_clip(pixels.data, 16, 1, &radii[0], 0) == 1
+	assert first[13 * 16 * 4] != pixels[13 * 16 * 4]
+	assert first[..8 * 16 * 4] == pixels[..8 * 16 * 4]
+}
+
+fn test_asymmetric_image_and_overflow_clip_keep_css_corner_order() {
+	radii := [f32(10), 4, 2, 9, 0, 0, 5, 8]!
+	for scale in [1, 2] {
+		size := 16 * scale
+		for image in [0, 1] {
+			mut pixels := []u8{len: size * size * 4}
+			assert C.vox_test_corner_clip(pixels.data, size, scale, &radii[0], image) == 1
+			assert pixels[(size * size - 1) * 4] == 0
+			assert pixels[(size - 1) * size * 4] == 255
+			if scale == 1 {
+				assert pixels[14 * 4] == 92
+				assert pixels[32 * 4] == 169
+			}
+		}
+	}
+}
+
+fn test_corner_clip_rejects_invalid_radii_and_square_corners() {
+	mut pixels := []u8{len: 16 * 16 * 4}
+	mut radii := [8]f32{}
+	assert C.vox_test_corner_clip(pixels.data, 16, 1, &radii[0], 0) == 0
+	radii[0] = 5
+	radii[1] = 3
+	radii[7] = -1
+	assert C.vox_test_corner_clip(pixels.data, 16, 1, &radii[0], 1) == 0
+	assert document_rounded_image_clip_mask(pixels.data, 16, 16, unsafe { nil }) == 0
 }

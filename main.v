@@ -233,7 +233,7 @@ fn C.native_set_video_frame_image(active i32)
 fn C.native_draw_repeated_image_transformed(image &gg.Image, destination_x f32, destination_y f32, destination_width f32, destination_height f32, clip_x f32, clip_y f32, clip_width f32, clip_height f32, transform_a f32, transform_b f32, transform_c f32, transform_d f32, transform_e f32, transform_f f32, page_x f32, page_y f32, scroll_y f32, canvas_height f32, opacity f32, nearest_neighbor int, repeat_x int, repeat_y int)
 
 fn C.native_begin_clip()
-fn C.native_try_rounded_overflow_clip(x f32, y f32, width f32, height f32, radius f32) i32
+fn C.native_try_rounded_overflow_clip(x f32, y f32, width f32, height f32, radii &f32) i32
 
 fn C.native_begin_background_blend_group()
 
@@ -6113,15 +6113,16 @@ fn (app &BrowserApp) add_native_rounded_paint_clip(clip layout.PaintClip, page_x
 		radii := clip.corner_radii
 		// Match the analytic edge of a Chromium rounded fill when an ancestor
 		// clips its descendants. Keep general transforms on the path clip.
-		if radii.top_left.x > 0 && radii.top_left.x == radii.top_left.y
-			&& radii.top_left == radii.top_right && radii.top_left == radii.bottom_right
-			&& radii.top_left == radii.bottom_left && matrix[0] == 1 && matrix[1] == 0
+		if matrix[0] == 1 && matrix[1] == 0
 			&& matrix[2] == 0 && matrix[3] == 1 && clip.rect.width > 0 && clip.rect.height > 0
 			&& app.document != unsafe { nil } && app.document.font_rendering_policy() == .chromium {
 			x := page_x + f32(matrix[4] + clip.rect.x)
 			y := f32(app.ctx.height) - page_y + scroll_y - f32(matrix[5] + clip.rect.y + clip.rect.height)
+			corners := [f32(radii.top_left.x), f32(radii.top_left.y), f32(radii.top_right.x),
+				f32(radii.top_right.y), f32(radii.bottom_right.x), f32(radii.bottom_right.y),
+				f32(radii.bottom_left.x), f32(radii.bottom_left.y)]!
 			if C.native_try_rounded_overflow_clip(x, y, f32(clip.rect.width), f32(clip.rect.height),
-				f32(radii.top_left.x)) != 0 { return }
+				&corners[0]) != 0 { return }
 		}
 		C.native_add_corner_rounded_clip(f32(clip.rect.x), f32(clip.rect.y), f32(clip.rect.width),
 			f32(clip.rect.height), f32(radii.top_left.x), f32(radii.top_left.y),

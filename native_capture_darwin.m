@@ -6647,9 +6647,9 @@ static void native_prepare_image_cpu_fallback(CGContextRef context) {
 #include "native/include/native_rounded_image_pixels.h"
 #include "native/include/native_sampled_png_darwin.h"
 
-int32_t native_try_rounded_overflow_clip(float x, float y, float width, float height, float radius) {
+int32_t native_try_rounded_overflow_clip(float x, float y, float width, float height, const float *radii) {
     CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    return vox_apply_rounded_overflow_clip(context, CGRectMake(x, y, width, height), radius);
+    return vox_apply_rounded_overflow_clip(context, CGRectMake(x, y, width, height), radii);
 }
 
 static void native_draw_image_part_in_context(CGContextRef context, gg__Image *image,

@@ -4,13 +4,26 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int32_t vox_document_rounded_image_clip_mask(uint8_t *, int32_t, int32_t, float);
+extern int32_t vox_document_rounded_image_clip_mask(uint8_t *, int32_t, int32_t, float *);
 
-// A device-aligned uniform rounded clip. V supplies its alpha coverage; this
+// A device-aligned rounded clip. V supplies its alpha coverage; this
 // boundary installs that coverage into the platform image drawing context.
-static int vox_apply_uniform_clip_mask(CGContextRef context, CGRect rect, float radius,
-    CGFloat scale, int max_pixels) {
-    if (!isfinite(radius) || radius <= 0) return 0;
+static int vox_apply_corner_clip_mask(CGContextRef context, CGRect rect, const float *radii,
+    CGFloat scale, int flipped, int max_pixels) {
+    if (!radii || !isfinite(scale) || scale <= 0) return 0;
+    // Quartz installs the mask in user space. The image painter flips its
+    // y axis, so exchange top and bottom corners for that context.
+    float corners[8];
+    int rounded=0;
+    for (int i=0; i<4; ++i) {
+        int src=2*(flipped ? 3-i : i);
+        float rx=(float)(radii[src]*scale), ry=(float)(radii[src+1]*scale);
+        if (!isfinite(rx) || !isfinite(ry) || rx < 0 || ry < 0) return 0;
+        if (rx > 0 && ry > 0) rounded=1;
+        corners[2*i]=rx;
+        corners[2*i+1]=ry;
+    }
+    if (!rounded) return 0;
     CGRect device=CGRectStandardize(CGContextConvertRectToDeviceSpace(context,rect));
     if (!isfinite(device.origin.x) || !isfinite(device.origin.y)
         || !isfinite(device.size.width) || !isfinite(device.size.height)
@@ -22,7 +35,7 @@ static int vox_apply_uniform_clip_mask(CGContextRef context, CGRect rect, float 
     if (width < 1 || height < 1 || width * height > max_pixels) return 0;
     uint8_t *mask=malloc((size_t)width*height);
     if (!mask) return 0;
-    int drawn=vox_document_rounded_image_clip_mask(mask,width,height,(float)(radius*scale));
+    int drawn=vox_document_rounded_image_clip_mask(mask,width,height,corners);
     if (!drawn) { free(mask); return 0; }
     CFDataRef data=CFDataCreate(NULL,mask,(CFIndex)width*height);
     free(mask);
@@ -40,22 +53,20 @@ static int vox_apply_uniform_clip_mask(CGContextRef context, CGRect rect, float 
 }
 
 static int vox_apply_rounded_image_clip(CGContextRef context, CGRect rect, const float *radii) {
-    if (!context || !radii || !isfinite(radii[0]) || radii[0] <= 0) return 0;
-    for (int i=1; i<8; ++i) if (radii[i] != radii[0]) return 0;
+    if (!context) return 0;
     CGAffineTransform matrix=CGContextGetCTM(context);
     if (matrix.b != 0 || matrix.c != 0 || matrix.a <= 0 || matrix.d >= 0
         || fabs(matrix.a + matrix.d)>1e-6) return 0;
-    return vox_apply_uniform_clip_mask(context,rect,radii[0],matrix.a,1024*1024);
+    return vox_apply_corner_clip_mask(context,rect,radii,matrix.a,1,1024*1024);
 }
 
-// Overflow is expressed in the unflipped canvas. Uniform corners are symmetric
-// about the horizontal axis, so the same mask works in either orientation.
-static int vox_apply_rounded_overflow_clip(CGContextRef context, CGRect rect, float radius) {
+// Overflow is expressed in the unflipped canvas.
+static int vox_apply_rounded_overflow_clip(CGContextRef context, CGRect rect, const float *radii) {
     if (!context) return 0;
     CGAffineTransform matrix=CGContextGetCTM(context);
     if (matrix.b != 0 || matrix.c != 0 || matrix.a <= 0 || matrix.d <= 0
         || fabs(matrix.a - matrix.d)>1e-6) return 0;
     // Each descendant may replay this clip. Only use cacheable mask sizes.
-    return vox_apply_uniform_clip_mask(context,rect,radius,matrix.a,4096);
+    return vox_apply_corner_clip_mask(context,rect,radii,matrix.a,0,4096);
 }
 #endif
