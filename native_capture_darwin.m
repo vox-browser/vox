@@ -1334,10 +1334,15 @@ static int native_try_scroll_shape_region(CGContextRef context, VoxGraphiteShape
     return drawn;
 }
 
+static BOOL native_css_filter_shape_target(CGContextRef context);
+
 static int native_try_v_document_shape(VoxGraphiteShape shape, const float* matrix,
     float canvas_width, float canvas_height, float page_x, float page_y, float scroll_y) {
     CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    if (!context || context != native_font_compositing_context) return 0;
+    // Filter inputs use transparent shape rasters. The ordinary document
+    // context alone can supply a backdrop to native_text_raster_begin.
+    if (!context || (context != native_font_compositing_context
+        && (shape.fill < 0 || shape.fill > 8 || !native_css_filter_shape_target(context)))) return 0;
     float x=shape.rect[0], y=shape.rect[1], width=shape.rect[2], height=shape.rect[3];
     int fill=shape.fill; float thickness=shape.thickness;
     float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
@@ -1444,7 +1449,6 @@ static int native_try_v_rounded_rect(float x, float y, float width, float height
     const float* radii, const float* matrix, float canvas_width, float canvas_height,
     gg__Color color, int fill, float thickness, int anti_alias,
     float page_x, float page_y, float scroll_y) {
-    if ([[NSGraphicsContext currentContext] CGContext] != native_font_compositing_context) return 0;
     VoxGraphiteShape shape = native_v_shape_state;
     shape.rect[0] = x; shape.rect[1] = y; shape.rect[2] = width; shape.rect[3] = height;
     memcpy(shape.rect + 4, radii, 8 * sizeof(float));
@@ -2807,6 +2811,13 @@ static int native_css_filter_overflow_depth;
 static CIContext *native_css_filter_ci_context;
 VOX_NATIVE_STATE CIContext *native_css_filter_software_context;
 static CGColorSpaceRef native_css_filter_color_space;
+
+static BOOL native_css_filter_shape_target(CGContextRef context) {
+    if (native_css_filter_stack_depth <= 0 || native_css_filter_overflow_depth) return NO;
+    const NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
+    return layer->active && layer->context == context && !layer->backdrop_clip
+        && !layer->graph_node_count && layer->operation_count > 0;
+}
 
 // One empty spatial-filter surface can serve later layers in the same paint.
 VOX_NATIVE_STATE IOSurfaceRef native_empty_css_filter_surface;
