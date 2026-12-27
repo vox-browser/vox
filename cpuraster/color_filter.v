@@ -74,7 +74,7 @@ fn apply_straight_color_matrix(m &[20]f32, r f32, g f32, b f32, a f32, clamp boo
 // multiply-adds, clamp_01 or clamp_a_01, and premul unless the output
 // stays opaque. A filter's input is opaque when the color was and every
 // earlier filter kept alpha (SkComposeColorFilter::appendStages()).
-fn (f &ColorFilter) apply(c [4]f32, opaque bool) [4]f32 {
+pub fn (f &ColorFilter) apply(c [4]f32, opaque bool) [4]f32 {
 	mut r := c[0]
 	mut g := c[1]
 	mut b := c[2]

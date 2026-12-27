@@ -3172,8 +3172,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	if (!(scale >= 1 && scale == floor(scale))) return 0;
 	size_t blur = 0, outer_blur = 0;
 	int blurs = 0, pad = 0;
-	bool shadow = layer->operations[0].kind == 1;
-	bool inner_shadow = layer->operations[layer->operation_count - 1].kind == 1 && !shadow;
+	size_t shadow_index = layer->operation_count;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
 		int kind = layer->operations[i].kind;
 		if (kind == 0) {
@@ -3183,16 +3182,20 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 			if (!blurs) outer_blur = i;
 			blur = i;
 			blurs++;
-		} else if ((i == 0 && shadow) || (inner_shadow && i + 1 == layer->operation_count)) {
-			// A terminal shadow feeds one blur, optionally followed by color filters.
-			if (inner_shadow && (blurs != 1 || blur + 1 != i)) return 0;
+		} else if (kind == 1 && shadow_index == layer->operation_count) {
+			shadow_index = i;
 			int extra = vox_document_shadow_padding(layer->operations + i, scale);
 			if (extra < 0) return 0;
 			pad += extra;
 		} else if (kind != 2 && kind != 3) return 0;
 	}
-	if (!blurs && !(shadow && layer->operation_count == 1 && layer->operations[0].third > 0)) return 0;
-	float sigma = (blurs ? layer->operations[blur].first : layer->operations[0].third) * scale;
+	bool shadow = shadow_index < layer->operation_count;
+	if (!blurs && !shadow) return 0;
+	// Color filters may surround a single shadow. When blur is also
+	// present, keep the existing two supported spatial orders.
+	if (blurs && shadow && shadow_index != 0 && !(blurs == 1
+		&& shadow_index + 1 == layer->operation_count && blur + 1 == shadow_index)) return 0;
+	float sigma = (blurs ? layer->operations[blur].first : layer->operations[shadow_index].third) * scale;
 	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
 	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
 		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return 0;
@@ -3224,7 +3227,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	bottom += pad;
 	// Only the final resolve can be clipped to the canvas. A later blur
 	// can sample pixels spread past the edge by an earlier one.
-	if (blurs == 1 && !shadow && !inner_shadow) {
+	if (blurs == 1 && !shadow) {
 		left = MAX(0, left);
 		top = MAX(0, top);
 		right = MIN((int)width, right);
@@ -3239,11 +3242,11 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
 	// The outermost blur resolves its trailing color filters in the
 	// same pass when the underlying document pixels are available.
-	uint8_t *backdrop = !bgra && !shadow && layer->operations[outer_blur].first * scale > 4
+	uint8_t *backdrop = !bgra && blurs && shadow_index != 0 && layer->operations[outer_blur].first * scale > 4
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;
-	if (shadow || inner_shadow || blurs > 1) {
+	if (shadow || blurs > 1) {
 		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
 			output, w, h, bgra, layer->operations,
 			(int)layer->operation_count, (float)scale, pad,

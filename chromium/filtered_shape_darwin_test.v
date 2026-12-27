@@ -380,3 +380,36 @@ fn test_chromium_blur_softens_the_merged_shadow_and_foreground() {
 		assert pixels[p + 3] == 255
 	}
 }
+
+fn test_chromium_sharp_shadow_respects_filter_order_and_fractional_offsets() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	for opacity_first in [false, true] {
+		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_css_filter_layer(16, 16)
+		// Native operations wrap their input, in reverse CSS order.
+		if !opacity_first {
+			C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+		}
+		C.native_add_css_filter_operation(1, 4.5, -3.25, 0, gg.rgba(39, 54, 120, 168))
+		if opacity_first {
+			C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+		}
+		C.native_draw_rounded_rect_srgb(2, 5, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(35, 91, 240, 255), 1, 0, 1)
+		assert C.native_try_end_chromium_blur(0, 0, 0, 0, 0, 0) == 1
+		assert C.vox_test_end_filtered_shape(target) == 1
+		// Chromium puts the shadow at (6,1). Only opacity applied to
+		// the source lets that shadow show through the foreground.
+		assert pixels[(1 * 16 + 5) * 4] == 255
+		assert pixels[(0 * 16 + 6) * 4] == 255
+		assert math.abs(int(pixels[(1 * 16 + 6) * 4]) - 184) <= 1
+		overlap := (5 * 16 + 6) * 4
+		expected := if opacity_first { [110, 141, 226] } else { [145, 173, 247] }
+		for c in 0 .. 3 {
+			assert math.abs(int(pixels[overlap + c]) - expected[c]) <= 1
+		}
+	}
+}

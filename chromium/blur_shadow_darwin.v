@@ -1,5 +1,6 @@
 module main
 
+import cpuraster
 import ggshape
 import math
 import platform
@@ -33,7 +34,7 @@ fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
 	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
 	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32) i32 {
 	extra := document_shadow_padding(operations, scale)
-	if extra < 0 || extra > pad || (count == 1) != (extra == pad) { return 0 }
+	if extra < 0 || extra >= pad || count < 2 { return 0 }
 	work := platform.begin_thread_scratch('CSS drop shadow')
 	defer { work.finish() }
 	op := unsafe { operations[0] }
@@ -53,38 +54,23 @@ fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
 		for i in 1 .. int(count) {
 			chain << unsafe { operations[i] }
 		}
-		if chain.len == 0 || draw_blur_tiles(src, pitch, shadow, width - 2 * inset,
+		if draw_blur_tiles(src, pitch, shadow, width - 2 * inset,
 			height - 2 * inset, 0, chain.data, i32(chain.len), scale, pad - inset,
 			first_x + x, first_y + y, tile_width, tile_height, columns, rows, shadow, stride, tint) == 0 {
 			return 0
 		}
 	}
 	foreground := unsafe { dst + extra * stride + extra * 4 }
-	if count > 1 {
-		return draw_blur_tiles(src, pitch, foreground, width - 2 * extra, height - 2 * extra,
-			0, unsafe { operations + 1 }, count - 1, scale, pad - extra, first_x + extra, first_y + extra,
-			tile_width, tile_height, columns, rows, foreground, stride, none)
-	}
-	// A standalone shadow leaves the premultiplied source unchanged.
-	for y in 0 .. int(height - 2 * pad) {
-		for x in 0 .. int(width - 2 * pad) {
-			s, d := y * pitch + 4 * x, y * stride + 4 * x
-			unsafe {
-				inverse := 255 - int(src[s + 3])
-				for c in 0 .. 4 {
-					foreground[d + c] = u8(int(src[s + c]) + (foreground[d + c] * inverse + 127) / 255)
-				}
-			}
-		}
-	}
-	return 1
+	return draw_blur_tiles(src, pitch, foreground, width - 2 * extra, height - 2 * extra,
+		0, unsafe { operations + 1 }, count - 1, scale, pad - extra, first_x + extra, first_y + extra,
+		tile_width, tile_height, columns, rows, foreground, stride, none)
 }
 
-// A subsequent blur samples the merged foreground and shadow. Map its
+// Merge the foreground and shadow before any subsequent filters. Map the tile
 // footprint back through the translation before centering the shadow grid.
 // The offset sampler reads an extra texel on each side.
 fn merge_tile_shadow(pixels &u8, width i32, height i32, x BlurTileSpan, y BlurTileSpan,
-	sx int, sy int, pad int, remaining int, op &C.NativeCSSFilterOperation, scale f32) ?(int, int, int, int) {
+	sx int, sy int, pad int, remaining int, op &C.NativeCSSFilterOperation, scale f32, input_count int) ?(int, int, int, int) {
 	dx, dy := shadow_device_offset(op, scale)
 	sigma := op.third * scale
 	radius := int(math.ceil(f64(3 * sigma)))
@@ -94,13 +80,34 @@ fn merge_tile_shadow(pixels &u8, width i32, height i32, x BlurTileSpan, y BlurTi
 	top := math.max(pad, y.low - dy - reach)
 	bottom := math.min(y.size - pad, y.high - dy + reach)
 	if right <= left || bottom <= top {
+		if input_count > 0 && apply_blur_colors(pixels, width, height, 0,
+			unsafe { op + 1 }, i32(input_count)) == 0 { return none }
 		return pad, pad, x.size - pad, y.size - pad
 	}
-	work := platform.begin_thread_scratch('CSS shadow before blur')
+	work := platform.begin_thread_scratch('CSS shadow tile')
 	defer { work.finish() }
+	// The blur reads a byte mask, but the foreground is color-filtered
+	// directly into the merge. Rounding both copies first loses coverage.
+	matrices := blur_color_matrices(unsafe { op + 1 }, input_count) or { return none }
+	mut opacity := f32(1)
+	mut filters := []cpuraster.MatrixColorFilter{cap: input_count}
+	for matrix in matrices {
+		// CSS color filters preserve alpha except for opacity().
+		opacity *= matrix[18]
+		filters << cpuraster.MatrixColorFilter{matrix: matrix, clamp: true}
+	}
+	filter := cpuraster.ColorFilter{filters: filters}
 	mut shadow := []u8{len: int(width) * height * 4}
 	if sigma > 0 {
-		if ggshape.document_color_blur(pixels, width, height, width * 4, shadow.data, sigma,
+		mut mask := pixels
+		if opacity != 1 {
+			mut coverage := []u8{len: shadow.len}
+			for p := 3; p < coverage.len; p += 4 {
+				coverage[p] = u8(unsafe { pixels[p] } * opacity + .5)
+			}
+			mask = coverage.data
+		}
+		if ggshape.document_color_blur(mask, width, height, width * 4, shadow.data, sigma,
 			i32(left - sx), i32(top - sy), i32(right - left), i32(bottom - top),
 			backdrop: shadow.data
 			backdrop_pitch: width * 4
@@ -109,7 +116,7 @@ fn merge_tile_shadow(pixels &u8, width i32, height i32, x BlurTileSpan, y BlurTi
 	} else {
 		// A sharp shadow takes its coverage directly from the input.
 		for p := 0; p < shadow.len; p += 4 {
-			a := unsafe { pixels[p + 3] } * op.alpha
+			a := unsafe { pixels[p + 3] } * opacity * op.alpha
 			shadow[p] = u8(a * op.red + .5)
 			shadow[p + 1] = u8(a * op.green + .5)
 			shadow[p + 2] = u8(a * op.blue + .5)
@@ -121,6 +128,15 @@ fn merge_tile_shadow(pixels &u8, width i32, height i32, x BlurTileSpan, y BlurTi
 			p := (row * width + col) * 4
 			q := p - (dy * width + dx) * 4
 			unsafe {
+				if input_count > 0 && pixels[p + 3] != 0 {
+					inv := f32(1) / 255
+					color := filter.apply([pixels[p] * inv, pixels[p + 1] * inv,
+						pixels[p + 2] * inv, pixels[p + 3] * inv]!, false)
+					for c in 0 .. 4 {
+						pixels[p + c] = u8(color[c] * 255 + shadow[q + c] * (1 - color[3]) + .5)
+					}
+					continue
+				}
 				inverse := 255 - int(pixels[p + 3])
 				for c in 0 .. 4 {
 					pixels[p + c] = u8(int(pixels[p + c]) + (shadow[q + c] * inverse + 127) / 255)

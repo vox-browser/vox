@@ -354,3 +354,39 @@ fn test_wide_shadow_uses_the_input_requested_by_the_outer_blur_on_each_tile() {
 		}
 	}
 }
+
+fn test_zero_padding_shadow_preserves_pitched_source_and_uses_its_alpha() {
+	src := [u8(181), 34, 24, 191, 255, 255, 255, 255, 0, 0, 0, 0]
+	before := src.clone()
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: .5, second: .75,
+		red: f32(16) / 255, green: f32(32) / 255, blue: f32(64) / 255, alpha: 1}
+	mut dst := []u8{len: 8, init: 31}
+	assert draw_document_blur_chain(src.data, 8, dst.data, 1, 2, 0, &shadow, 1,
+		1, 0, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 1
+	assert src == before
+	assert dst[..4] == [u8(184), 40, 36, 239]
+	assert dst[4..].all(it == 0)
+}
+
+fn test_shadow_blends_the_filtered_foreground_before_rounding() {
+	src := split_blur_rectangle()
+	before := src.clone()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, first: -3.25, second: 6.75, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+		C.NativeCSSFilterOperation{kind: 2, first: .6, second: f32(int(painting.ColorFilterType.opacity))},
+	]
+	mut dst := []u8{len: 88 * 76 * 4}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 88, 76, 0, ops.data, 2,
+		1, 12, 36, 37, 832, 256, 1, 3, unsafe { nil }) == 1
+	assert src == before
+	// Chromium over white. Storing the 60% foreground in a byte surface
+	// before merging loses two levels along the translucent edge.
+	for sample in [[80, 54, 234, 147, 146], [80, 57, 216, 130, 134]] {
+		p := ((sample[1] - 37) * 88 + sample[0] - 36) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[c + 2]) <= 1, 'y=${sample[1]} channel=${c} actual=${actual}'
+		}
+	}
+}
