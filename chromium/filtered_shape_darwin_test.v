@@ -332,3 +332,27 @@ fn test_wide_blur_applies_opacity_before_rounding_and_compositing() {
 		assert pixels[p + 3] == 255
 	}
 }
+
+fn test_chromium_drop_shadow_offsets_the_blurred_alpha_behind_the_source() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_spatial_css_filter_layer(16, 16)
+	C.native_add_css_filter_operation(1, 4, 3, 1, gg.rgba(0, 0, 255, 128))
+	C.native_draw_rounded_rect_srgb(2, 3, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+	assert C.native_try_end_chromium_blur(0, 0, 0, 0, 0, 0) == 1
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// The opaque foreground covers the shadow even at its lower right.
+	p := (8 * 16 + 7) * 4
+	assert pixels[p..p + 4] == [u8(255), 0, 0, 255]
+	// Chromium over white, at the center and along three edges.
+	for sample in [[9, 9, 128], [7, 10, 142], [10, 11, 171], [9, 4, 247]] {
+		i := (sample[1] * 16 + sample[0]) * 4
+		assert math.abs(int(pixels[i]) - sample[2]) <= 1, 'red=${pixels[i]}'
+		assert pixels[i] == pixels[i + 1]
+		assert pixels[i + 2] == 255 && pixels[i + 3] == 255
+	}
+}

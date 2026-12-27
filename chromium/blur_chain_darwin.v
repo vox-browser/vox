@@ -12,11 +12,25 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
 	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32, backdrop &u8) i32 {
 	if src == unsafe { nil } || dst == unsafe { nil } || operations == unsafe { nil }
-		|| count < 2 || count > 16 || pad < 1 || pad > 16 * 3 * 64
+		|| count < 1 || count > 16 || pad < 1 || pad > 16 * 3 * 64
 		|| width <= 2 * pad || height <= 2 * pad || width > 16384 || height > 16384
 		|| int(width) * height > 1024 * 1024 || pitch < (width - 2 * pad) * 4 {
 		return 0
 	}
+	if operations.kind == 1 {
+		if bgra != 0 || backdrop != unsafe { nil } { return 0 }
+		return draw_blur_shadow(src, pitch, dst, width, height, operations, count, scale, pad,
+			first_x, first_y, tile_width, tile_height, columns, rows)
+	}
+	if count < 2 { return 0 }
+	return draw_blur_tiles(src, pitch, dst, width, height, bgra, operations, count, scale,
+		pad, first_x, first_y, tile_width, tile_height, columns, rows, backdrop, width * 4, none)
+}
+
+fn draw_blur_tiles(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
+	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
+	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32,
+	backdrop &u8, output_pitch i32, tint ?[20]f32) i32 {
 	mut support := 0
 	mut downsample := false
 	for i in 0 .. int(count) {
@@ -33,13 +47,16 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 	defer { work.finish() }
 	x := blur_axis(first_x, width, tile_width, columns, downsample)
 	y := blur_axis(first_y, height, tile_height, rows, downsample)
+	// The offset filter samples a one-pixel border around its input.
+	// Expand the read footprint without changing tile ownership.
+	border := if tint != none { 1 } else { 0 }
 	mut pixels := []u8{len: int(width) * height * 4}
 	for row in y.first .. y.last + 1 {
-		vertical := blur_tile_span(row, y.first, y.last, first_y, y.step, height)
-		sy, ey := vertical.work_range(pad)
+		vertical := y.span(row, first_y, height, border)
+		sy, ey := vertical.work_range(pad + border)
 		for col in x.first .. x.last + 1 {
-			horizontal := blur_tile_span(col, x.first, x.last, first_x, x.step, width)
-			sx, ex := horizontal.work_range(pad)
+			horizontal := x.span(col, first_x, width, border)
+			sx, ex := horizontal.work_range(pad + border)
 			stride := (ex - sx) * 4
 			if row != y.first || col != x.first {
 				unsafe { vmemset(pixels.data, 0, stride * (ey - sy)) }
@@ -56,17 +73,17 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 			// Only the last pass reads it, and we keep only the disjoint
 			// owned rectangle, so previously published pixels cannot bleed in.
 			base := if backdrop != unsafe { nil } {
-				unsafe { backdrop + (sy * width + sx) * 4 }
+				unsafe { backdrop + sy * output_pitch + sx * 4 }
 			} else {
 				unsafe { &u8(nil) }
 			}
 			if !apply_blur_chain(horizontal, vertical, pixels.data, i32(ex - sx), i32(ey - sy),
-				sx, sy, bgra, operations, count, scale, pad, base, width * 4) {
+				sx, sy, bgra, operations, count, scale, pad, base, output_pitch, tint) {
 				return 0
 			}
 			for line in vertical.first .. vertical.last {
 				unsafe {
-					vmemcpy(dst + (line * width + horizontal.first) * 4,
+					vmemcpy(dst + line * output_pitch + horizontal.first * 4,
 						&pixels[(line - sy) * stride + (horizontal.first - sx) * 4],
 						(horizontal.last - horizontal.first) * 4)
 				}
@@ -82,6 +99,15 @@ struct BlurAxis {
 	step  int
 }
 
+fn (axis BlurAxis) span(index int, offset int, size int, border int) BlurTileSpan {
+	tile := blur_tile_span(index, axis.first, axis.last, offset, axis.step, size)
+	return BlurTileSpan{
+		...tile
+		low: tile.low - border
+		high: tile.high + border
+	}
+}
+
 fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxis {
 	if !downsample || step <= 2 || count < 1 { return BlurAxis{} }
 	return BlurAxis{geometry_tile_owner(offset, step, count),
@@ -92,7 +118,7 @@ fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxi
 // and keep adjacent wide blurs on their reduced grids.
 fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, height i32,
 	sx int, sy int, bgra i32,
-	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int, backdrop &u8, backdrop_pitch i32) bool {
+	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int, backdrop &u8, backdrop_pitch i32, tint ?[20]f32) bool {
 	mut remaining := pad
 	mut left, mut right := pad, x.size - pad
 	mut top, mut bottom := pad, y.size - pad
@@ -158,6 +184,9 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 		if remaining == 0 && stop > 0 && backdrop != unsafe { nil } {
 			matrices = blur_color_matrices(operations, stop) or { return false }
 			stop = 0
+		}
+		if remaining == 0 {
+			if matrix := tint { matrices << matrix }
 		}
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,

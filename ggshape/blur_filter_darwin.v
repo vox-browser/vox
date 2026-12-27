@@ -102,15 +102,10 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	mut passes := []C.VoxBlurPass{cap: 6 * stages.len + 1}
 	identity := [f32(1), 1, 0, 0]!
 	radius := int(math.ceil(f64(f32(3) * sigma)))
+	pairs, count := color_blur_kernel(sigma, radius)
 	if radius <= 2 {
-		kernel, count := shadow_small_kernel(sigma, radius)
-		passes << C.VoxBlurPass{width, height, i32(count), 2, identity, rows.matrices.data, i32(rows.matrices.len)}
-		return C.vox_filter_passes(src, width, height, pitch, dst, &kernel[0], passes.data, i32(passes.len), 4,
-			rows.backdrop, rows.backdrop_pitch)
-	}
-
-	pairs, count := shadow_linear_kernel(math.min(sigma, f32(4)))
-	if !color_blur_downsamples(sigma) {
+		passes << C.VoxBlurPass{width, height, i32(count), 2, identity, unsafe { nil }, 0}
+	} else if !color_blur_downsamples(sigma) {
 		passes << C.VoxBlurPass{width, height, i32(count), 0, identity, unsafe { nil }, 0}
 		passes << C.VoxBlurPass{width, height, i32(count), 1, identity, unsafe { nil }, 0}
 	} else {
@@ -124,10 +119,20 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 		}
 		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping, unsafe { nil }, 0}
 	}
+	// Full-resolution blurs resolve to bytes before compositing the two
+	// shadow layers. Wide blurs already end in a separate resample.
+	if rows.backdrop != unsafe { nil } && sigma <= 4 {
+		passes << C.VoxBlurPass{width, height, 0, 0, identity, unsafe { nil }, 0}
+	}
 	passes[passes.len - 1].matrices = rows.matrices.data
 	passes[passes.len - 1].matrix_count = i32(rows.matrices.len)
 	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4,
 		rows.backdrop, rows.backdrop_pitch)
+}
+
+fn color_blur_kernel(sigma f32, radius int) ([56]f32, int) {
+	if radius <= 2 { return shadow_small_kernel(sigma, radius) }
+	return shadow_linear_kernel(math.min(sigma, f32(4)))
 }
 
 fn blur_grid_half_extent(length i32, scale f32) f32 {

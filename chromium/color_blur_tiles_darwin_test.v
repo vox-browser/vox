@@ -242,3 +242,40 @@ fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
 		assert dst[p + 3] == 255
 	}
 }
+
+fn test_blurred_shadow_preserves_the_source_and_uses_the_shifted_tile_grid() {
+	// Split rectangle at (688,199) on the second tile's top edge.
+	// The shadow is offset (2,3) and adds 6px of blur support.
+	src := split_blur_rectangle()
+	before := src.clone()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, first: 2, second: 3, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 0, first: 7},
+	]
+	mut dst := []u8{len: 124 * 112 * 4}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 124, 112, 0, ops.data, 2,
+		1, 30, 658, 169, 832, 256, 1, 3, unsafe { nil }) == 1
+	assert src == before
+	for sample in [[706, 193, 184, 198, 238], [708, 194, 173, 186, 233],
+		[700, 255, 140, 158, 212], [704, 256, 150, 165, 214]] {
+		p := ((sample[1] - 169) * 124 + sample[0] - 658) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[2 + c]) <= 1, 'y=${sample[1]} channel=${c} actual=${actual}'
+		}
+	}
+}
+
+fn test_drop_shadow_requires_pixel_aligned_offsets_and_an_isolated_rgba_output() {
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: -2.5, second: 1, third: 1, alpha: 1}
+	assert document_shadow_padding(&shadow, 1) == -1
+	assert document_shadow_padding(&shadow, 2) == 11
+	src := split_blur_rectangle()
+	mut dst := []u8{len: 86 * 74 * 4, init: 31}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 86, 74, 0, &shadow, 1,
+		2, 11, 0, 0, 0, 0, 0, 0, dst.data) == 0
+	assert draw_document_blur_chain(src.data, 256, dst.data, 86, 74, 1, &shadow, 1,
+		2, 11, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert dst.all(it == 31)
+}

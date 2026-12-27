@@ -241,3 +241,29 @@ fn test_wide_blur_clamps_each_straight_color_matrix_before_blending() {
 		assert math.abs(int(dst[p + c]) - value) <= 1
 	}
 }
+
+fn test_full_resolution_blur_rounds_before_the_composite_matrix() {
+	// Amplify the red channel of a low-contrast edge to make even a
+	// fraction of a byte of intermediate rounding visible.
+	mut src := []u8{len: 32 * 32 * 4}
+	for i in 0 .. 32 * 32 {
+		if i % 32 >= 16 { src[i * 4] = 16 }
+		src[i * 4 + 3] = 255
+	}
+	mut resolved := []u8{len: src.len}
+	mut dst := []u8{len: src.len}
+	base := []u8{len: src.len}
+	matrices := [[f32(8), 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]!]
+	for sigma in [f32(.5), 1, 2, 4] {
+		assert document_color_blur(src.data, 32, 32, 128, resolved.data, sigma, 0, 0, 32, 32) == 1
+		assert document_color_blur(src.data, 32, 32, 128, dst.data, sigma, 0, 0, 32, 32,
+			matrices: matrices
+			backdrop: base.data
+			backdrop_pitch: 128
+		) == 1
+		for x in 12 .. 20 {
+			p := (16 * 32 + x) * 4
+			assert dst[p] == resolved[p] * 8, 'sigma=${sigma} x=${x}'
+		}
+	}
+}
