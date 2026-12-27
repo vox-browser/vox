@@ -9,7 +9,29 @@ import platform
 #include "@DIR/blur_filter_darwin.m"
 
 fn C.vox_shadow_filter_pass(&u8, i32, i32, &u8, i32, i32, &f32, &f32, i32, i32) i32
+fn C.vox_color_blur_pass(&u8, i32, i32, i32, &u8, &f32, i32, i32) i32
 fn C.expf(f32) f32
+
+// A single CSS blur on premultiplied sRGB pixels. All channels use the
+// same weights, so the byte order may be RGBA or BGRA. Larger sigmas need
+// downsampling and stay on the platform filter path.
+@[export: 'vox_document_color_blur']
+fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32) i32 {
+	if src == unsafe { nil } || dst == unsafe { nil } || width <= 0 || height <= 0
+		|| width > 16384 || height > 16384 || pitch < width * 4
+		|| !(sigma >= 0.03 && sigma <= 4) || C.pthread_main_np() == 0 {
+		return 0
+	}
+	work := platform.begin_thread_scratch('CSS blur kernel')
+	defer { work.finish() }
+	radius := int(math.ceil(f64(f32(3) * sigma)))
+	if radius <= 2 {
+		kernel, count := shadow_small_kernel(sigma, radius)
+		return C.vox_color_blur_pass(src, width, height, pitch, dst, &kernel[0], i32(count), 2)
+	}
+	pairs, count := shadow_linear_kernel(sigma)
+	return C.vox_color_blur_pass(src, width, height, pitch, dst, &pairs[0], i32(count), 0)
+}
 
 struct ShadowMask {
 	pixels []u8

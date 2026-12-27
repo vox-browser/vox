@@ -10,6 +10,34 @@ import painting
 fn C.vox_test_begin_filtered_shape(pixels &u8) voidptr
 fn C.vox_test_end_filtered_shape(target voidptr) i32
 
+struct FilteredShapeTestEnvironment {
+	delay ?string
+	scale ?string
+}
+
+fn filtered_shape_test_scale() FilteredShapeTestEnvironment {
+	previous := FilteredShapeTestEnvironment{
+		delay: os.getenv_opt('LADYBIRD_SCREENSHOT_DELAY_SECONDS')
+		scale: os.getenv_opt('LADYBIRD_SCREENSHOT_SCALE')
+	}
+	os.setenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS', '0', true)
+	os.setenv('LADYBIRD_SCREENSHOT_SCALE', '1', true)
+	return previous
+}
+
+fn (previous FilteredShapeTestEnvironment) restore() {
+	if value := previous.delay {
+		os.setenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS', value, true)
+	} else {
+		os.unsetenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS')
+	}
+	if value := previous.scale {
+		os.setenv('LADYBIRD_SCREENSHOT_SCALE', value, true)
+	} else {
+		os.unsetenv('LADYBIRD_SCREENSHOT_SCALE')
+	}
+}
+
 fn filtered_border_pixels(opacity f32, nested bool, background bool) []u8 {
 	mut pixels := []u8{len: 16 * 16 * 4, init: 255}
 	target := C.vox_test_begin_filtered_shape(pixels.data)
@@ -38,22 +66,8 @@ fn filtered_border_pixels(opacity f32, nested bool, background bool) []u8 {
 }
 
 fn test_css_filter_preserves_rounded_border_coverage_and_applies_opacity_once() {
-	previous_delay := os.getenv_opt('LADYBIRD_SCREENSHOT_DELAY_SECONDS')
-	previous_scale := os.getenv_opt('LADYBIRD_SCREENSHOT_SCALE')
-	os.setenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS', '0', true)
-	os.setenv('LADYBIRD_SCREENSHOT_SCALE', '1', true)
-	defer {
-		if value := previous_delay {
-			os.setenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS', value, true)
-		} else {
-			os.unsetenv('LADYBIRD_SCREENSHOT_DELAY_SECONDS')
-		}
-		if value := previous_scale {
-			os.setenv('LADYBIRD_SCREENSHOT_SCALE', value, true)
-		} else {
-			os.unsetenv('LADYBIRD_SCREENSHOT_SCALE')
-		}
-	}
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
 	// Chromium's one-pixel black border with a two-pixel outer radius.
 	full := filtered_border_pixels(1, false, false)
 	half := filtered_border_pixels(.5, true, false)
@@ -71,4 +85,43 @@ fn test_css_filter_preserves_rounded_border_coverage_and_applies_opacity_once() 
 	assert filled[136 * 4 + 1] in [u8(127), 128]
 	assert filled[136 * 4 + 2] == filled[136 * 4 + 1]
 	assert filled[8 * 4] == 0
+}
+
+fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	for combined in [false, true] {
+		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_css_filter_layer(16, 16)
+		C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+		C.native_begin_spatial_css_filter_layer(16, 16)
+		C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+		if combined {
+			C.native_add_css_filter_operation(2, 1, f32(int(painting.ColorFilterType.brightness)), 0, gg.Color{})
+		}
+		C.native_draw_rounded_rect_srgb(4, 2, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+		if combined {
+			assert C.native_try_end_chromium_blur() == 0
+			C.native_end_css_filter_layer()
+		} else {
+			assert C.native_try_end_chromium_blur() == 1
+		}
+		assert C.native_try_end_chromium_blur() == 0
+		C.native_end_css_filter_layer()
+		assert C.vox_test_end_filtered_shape(target) == 1
+		center := (5 * 16 + 6) * 4
+		assert pixels[center] == 255
+		assert pixels[center + 1] >= 126 && pixels[center + 1] <= 131
+		assert pixels[(15 * 16 + 6) * 4 + 1] == 255
+		if !combined {
+			// The cropped image retains its original offset. The outer layer
+			// halves the blurred edge's 179/255 coverage exactly once.
+			edge := (5 * 16 + 4) * 4
+			assert pixels[edge + 1] in [u8(165), 166, 167]
+			assert pixels[edge + 1] == pixels[edge + 2]
+		}
+	}
 }

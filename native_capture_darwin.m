@@ -3130,6 +3130,77 @@ void native_begin_spatial_css_filter_layer(float width, float height) {
 
 void native_end_css_filter_layer(void);
 
+extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float);
+
+// Only consume an isolated, pixel-aligned CSS blur after its independent
+// output image is ready. Core Image can retry from the untouched layer.
+int32_t native_try_end_chromium_blur(void) {
+	if (native_css_filter_overflow_depth || native_css_filter_stack_depth <= 0) return 0;
+	NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
+	if (!layer->active || layer->operation_count != 1 || layer->operations[0].kind != 0
+		|| layer->graph_node_count || layer->backdrop_clip || layer->sparse_input_pixels
+		|| layer->gradient_blur_recording || layer->svg_filter_recording
+		|| layer->borrows_fresh_frame || layer->copies_to_fresh_frame
+		|| !layer->destination || !layer->context || layer->context != NSGraphicsContext.currentContext.CGContext)
+		return 0;
+	CGFloat scale = layer->scale;
+	float sigma = layer->operations[0].first * scale;
+	if (!(sigma >= 0.03f && sigma <= 4) || !(scale >= 1 && scale == floor(scale))) return 0;
+	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
+	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
+		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return 0;
+	CGContextRef context = layer->context;
+	size_t width = CGBitmapContextGetWidth(context), height = CGBitmapContextGetHeight(context);
+	size_t pitch = CGBitmapContextGetBytesPerRow(context);
+	CGBitmapInfo info = CGBitmapContextGetBitmapInfo(context);
+	CGColorSpaceRef color = CGBitmapContextGetColorSpace(context);
+	native_initialize_css_filter_color_space();
+	if (!width || !height || width > 16384 || height > 16384 || pitch < width * 4
+		|| pitch % 4 || pitch > 64 * 1024 * 1024 / height
+		|| width != layer->canvas_width * scale || height != layer->canvas_height * scale
+		|| !native_css_filter_bitmap_format(CGBitmapContextGetBitsPerComponent(context),
+			CGBitmapContextGetBitsPerPixel(context), info)
+		|| !color || !native_css_filter_color_space || !CFEqual(color, native_css_filter_color_space))
+		return 0;
+
+	CGContextFlush(context);
+	uint8_t *pixels = CGBitmapContextGetData(context);
+	int left, top, right, bottom;
+	if (!pixels || !native_opacity_layer_ink_bounds(pixels, pitch, 0, 0, (int)width, (int)height,
+		&left, &top, &right, &bottom)) return 0;
+	// Retain the full kernel support on all sides. The Metal sampler
+	// supplies transparent black where the source reaches a canvas edge.
+	int pad = (int)ceilf(3 * sigma);
+	left = MAX(0, left - pad);
+	top = MAX(0, top - pad);
+	right = MIN((int)width, right + pad);
+	bottom = MIN((int)height, bottom + pad);
+	int w = right - left, h = bottom - top;
+	if (w <= 0 || h <= 0 || w * h > 1024 * 1024) return 0;
+	CFMutableDataRef data = CFDataCreateMutable(NULL, w * h * 4);
+	if (!data) return 0;
+	CFDataSetLength(data, w * h * 4);
+	int drawn = vox_document_color_blur(pixels + top * pitch + left * 4, w, h, (int)pitch,
+		CFDataGetMutableBytePtr(data), sigma);
+	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;
+	CFRelease(data);
+	CGImageRef image = provider ? CGImageCreate(w, h, 8, 32, w * 4, color, info,
+		provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+	if (provider) CGDataProviderRelease(provider);
+	if (!image) return 0;
+
+	native_css_filter_stack_depth--;
+	[NSGraphicsContext restoreGraphicsState];
+	CGContextRelease(context);
+	CGRect target = CGRectMake(left / scale, (height - bottom) / scale, w / scale, h / scale);
+	native_layer_draw_document_image(layer->destination, target, image, 0);
+	CGImageRelease(image);
+	free(layer->operations);
+	if (getenv("VOX_CSS_FILTER_STAGE_TIMES"))
+		fprintf(stderr, "VOX_CSS_COLOR_BLUR width=%d height=%d sigma=%g\n", w, h, sigma);
+	return 1;
+}
+
 // `content_key` is a scroll-independent identity of the layer's commands, or
 // zero; the bridge reuses the rasterized blur while it is unchanged.
 void native_record_css_gradient_blur_input(uint64_t content_key) {

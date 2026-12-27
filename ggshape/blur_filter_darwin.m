@@ -107,9 +107,9 @@ static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTextur
   return true;
 }
 
-static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
+static int vox_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
-                                  int count, int direction) {
+                                  int count, int direction, int channels, int pitch) {
   if (!src || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || sw > 16384 ||
       sh > 16384 || dw > 16384 || dh > 16384 || count < 0 || count > 28)
     return 0;
@@ -123,7 +123,7 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
     // a render pass keeps the same sampler while sharing that GPU workspace.
     bool render = false;
 #if TARGET_OS_OSX && defined(__arm64__)
-    if (vox_shadow_device.hasUnifiedMemory && !getenv("VOX_SHADOW_COMPUTE_FILTER")) {
+    if (channels == 1 && vox_shadow_device.hasUnifiedMemory && !getenv("VOX_SHADOW_COMPUTE_FILTER")) {
       if (!vox_shadow_render_attempted) {
         vox_shadow_render_attempted = true;
         vox_shadow_make_pipeline(true);
@@ -132,8 +132,9 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
     }
 #endif
     if (!render && !vox_shadow_pipeline && !vox_shadow_make_pipeline(false)) return 0;
+    MTLPixelFormat format = channels == 1 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm;
     MTLTextureDescriptor *sd = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+        texture2DDescriptorWithPixelFormat:format
                                      width:sw
                                     height:sh
                                  mipmapped:NO];
@@ -141,32 +142,55 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
     sd.storageMode = MTLStorageModeShared;
     id<MTLTexture> input = [vox_shadow_device newTextureWithDescriptor:sd];
     MTLTextureDescriptor *dd = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+        texture2DDescriptorWithPixelFormat:format
                                      width:dw
                                     height:dh
                                  mipmapped:NO];
     dd.usage = render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
+    bool separable = channels == 4 && direction == 0;
+    if (separable) dd.usage |= MTLTextureUsageShaderRead;
     dd.storageMode = MTLStorageModeShared;
     id<MTLTexture> output = [vox_shadow_device newTextureWithDescriptor:dd];
+    id<MTLTexture> intermediate = separable ? [vox_shadow_device newTextureWithDescriptor:dd] : nil;
     bool ok = false;
-    if (input && output) {
+    if (input && output && (!separable || intermediate)) {
       [input replaceRegion:MTLRegionMake2D(0, 0, sw, sh)
-               mipmapLevel:0 withBytes:src bytesPerRow:sw];
+               mipmapLevel:0 withBytes:src bytesPerRow:pitch];
       id<MTLCommandBuffer> command = [vox_shadow_queue commandBuffer];
       int info[2] = {count, direction};
       bool encoded = render ? vox_shadow_encode_render(command, input, output, mapping, pairs, info)
-                            : vox_shadow_encode_compute(command, input, output, mapping, pairs, info);
+                            : vox_shadow_encode_compute(command, input, intermediate ?: output, mapping, pairs, info);
+      // Resolve the first axis to premultiplied RGBA8 before sampling the
+      // second, with no intermediate CPU readback.
+      if (encoded && separable) {
+        info[1] = 1;
+        encoded = vox_shadow_encode_compute(command, intermediate, output, mapping, pairs, info);
+      }
       if (encoded) {
         [command commit];
         [command waitUntilCompleted];
         ok = command.status == MTLCommandBufferStatusCompleted;
       }
       if (ok) {
-        [output getBytes:dst bytesPerRow:dw fromRegion:MTLRegionMake2D(0, 0, dw, dh) mipmapLevel:0];
+        [output getBytes:dst bytesPerRow:dw * channels fromRegion:MTLRegionMake2D(0, 0, dw, dh) mipmapLevel:0];
       }
     }
+    VOX_SHADOW_RELEASE(intermediate);
     VOX_SHADOW_RELEASE(input);
     VOX_SHADOW_RELEASE(output);
     return ok;
   }
+}
+
+static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
+                                  int dw, int dh, float *mapping, float *pairs,
+                                  int count, int direction) {
+  return vox_filter_pass(src, sw, sh, dst, dw, dh, mapping, pairs, count, direction, 1, sw);
+}
+
+static int vox_color_blur_pass(uint8_t *src, int width, int height, int pitch, uint8_t *dst,
+                               float *weights, int count, int direction) {
+  float identity[] = {1, 1, 0, 0};
+  return vox_filter_pass(src, width, height, dst, width, height, identity, weights,
+                         count, direction, 4, pitch);
 }
