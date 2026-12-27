@@ -111,9 +111,14 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 		mut left, mut right := remaining, x.size - remaining
 		mut top, mut bottom := remaining, y.size - remaining
 		for stop > 0 {
-			op := unsafe { operations[stop - 1] }
-			if op.kind != 0 { break }
-			sigma := op.first * scale
+			// A color filter between two reduced grids maps the sample
+			// read by the next blur, before that sample is stored as bytes.
+			mut next := stop
+			for next > 0 && unsafe { operations[next - 1].kind } != 0 {
+				next--
+			}
+			if next == 0 || (next < stop && bgra != 0) { break }
+			sigma := unsafe { operations[next - 1].first } * scale
 			wide := ggshape.color_blur_downsamples(sigma)
 			if stages.len > 0 && !wide { break }
 			// Each pass expands the ink and reduces the support needed by the
@@ -123,6 +128,7 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 			ink_top := math.max(sy, math.max(top, y.low - remaining))
 			ink_bottom := math.min(sy + int(height), math.min(bottom, y.high + remaining))
 			stage := ggshape.ColorBlurStage{
+				input_matrices: blur_color_matrices(unsafe { operations + next }, stop - next) or { return false }
 				sigma: sigma
 				ink_x: i32(ink_left - sx)
 				ink_y: i32(ink_top - sy)
@@ -130,7 +136,7 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 				ink_height: i32(ink_bottom - ink_top)
 			}
 			stages << stage
-			stop--
+			stop = next - 1
 			remaining -= int(math.ceil(f64(3 * sigma)))
 			if !wide { break }
 			dx := ggshape.wide_blur_outset(stage.ink_width, sigma)
@@ -138,10 +144,18 @@ fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, heigh
 			left, right = ink_left - dx, ink_right + dx
 			top, bottom = ink_top - dy, ink_bottom + dy
 		}
+		// The outer color filters operate on the final upsampled value,
+		// before the backdrop is blended and before rounding to bytes.
+		mut matrices := [][20]f32{}
+		if remaining == 0 && stop > 0 && backdrop != unsafe { nil } {
+			matrices = blur_color_matrices(operations, stop) or { return false }
+			stop = 0
+		}
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
 			backdrop: if stop == 0 { backdrop } else { unsafe { &u8(nil) } }
 			backdrop_pitch: backdrop_pitch
+			matrices: matrices
 		) == 0 {
 			return false
 		}

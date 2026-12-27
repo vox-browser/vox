@@ -304,3 +304,31 @@ fn test_stacked_chromium_blurs_composite_under_the_parent_clip() {
 		assert pixels[p + 3] == 255
 	}
 }
+
+fn test_wide_blur_applies_opacity_before_rounding_and_compositing() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	mut pixels := []u8{len: 16 * 16 * 4}
+	target := C.vox_test_begin_filtered_shape(pixels.data)
+	assert target != unsafe { nil }
+	C.native_begin_font_compositing_layer(16, 16)
+	C.native_draw_rounded_rect_srgb(0, 0, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 255, 255, 255), 1, 0, 1)
+	for _ in 0 .. 8 {
+		C.native_begin_css_filter_layer(16, 16)
+		C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+		C.native_add_css_filter_operation(0, 7, 0, 0, gg.Color{})
+		C.native_draw_rounded_rect_srgb(2, 2, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(0, 0, 0, 255), 1, 0, 1)
+		assert C.native_try_end_chromium_blur(0, 0, 832, 256, 1, 3) == 1
+	}
+	C.native_end_font_compositing_layer()
+	assert C.vox_test_end_filtered_shape(target) == 1
+	// Chromium's blur(7px) opacity(.5) over white. Rounding before
+	// applying opacity loses two levels at each of these locations.
+	for sample in [[1, 0, 130], [9, 2, 78], [5, 5, 63], [4, 13, 86]] {
+		p := (sample[1] * 16 + sample[0]) * 4
+		assert math.abs(int(pixels[p]) - sample[2]) <= 1
+		assert pixels[p + 3] == 255
+	}
+}

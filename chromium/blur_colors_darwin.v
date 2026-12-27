@@ -31,15 +31,27 @@ fn apply_blur_colors(pixels &u8, width i32, height i32, bgra i32,
 	}
 	work := platform.begin_thread_scratch('CSS blur colors')
 	defer { work.finish() }
+	matrices := blur_color_matrices(operations, count) or { return 0 }
+	mut bytes := unsafe { pixels.vbytes(int(width) * height * 4) }
+	if bgra != 0 { swap_document_raster_channels(pixels, width, height, width * 4) }
+	ok := cpuraster.apply_canvas_color_matrices_in_place(mut bytes, width, height, matrices, false)
+	if bgra != 0 { swap_document_raster_channels(pixels, width, height, width * 4) }
+	return i32(ok)
+}
+
+// Both the isolated CPU path and the Metal composite must use the same
+// operation order, validation and coefficients.
+fn blur_color_matrices(operations &C.NativeCSSFilterOperation, count int) ?[][20]f32 {
+	if count < 0 || count > 15 || (count > 0 && operations == unsafe { nil }) { return none }
 	mut matrices := [][20]f32{cap: int(count)}
 	for i := int(count) - 1; i >= 0; i-- {
 		op := unsafe { operations[i] }
-		if !math.is_finite(f64(op.first)) { return 0 }
+		if !math.is_finite(f64(op.first)) { return none }
 		mut function := html.CanvasFilterFunction{kind: .hue_rotate, amount: op.first}
 		if op.kind == 2 {
 			if !(op.second >= 0 && op.second <= int(css.ColorFilterType.sepia))
 				|| op.second != math.floor(op.second) || op.first < 0 {
-				return 0
+				return none
 			}
 			kind := unsafe { css.ColorFilterType(int(op.second)) }
 			function = html.CanvasFilterFunction{
@@ -48,13 +60,11 @@ fn apply_blur_colors(pixels &u8, width i32, height i32, bgra i32,
 				amount: if kind in [.brightness, .contrast, .saturate] { op.first } else { math.min(op.first, f32(1)) }
 			}
 		} else if op.kind != 3 {
-			return 0
+			return none
 		}
-		matrices << html.canvas_filter_spec(function).matrix
+		matrix := html.canvas_filter_spec(function).matrix
+		if !matrix.all(math.is_finite(f64(it))) { return none }
+		matrices << matrix
 	}
-	mut bytes := unsafe { pixels.vbytes(int(width) * height * 4) }
-	if bgra != 0 { swap_document_raster_channels(pixels, width, height, width * 4) }
-	ok := cpuraster.apply_canvas_color_matrices_in_place(mut bytes, width, height, matrices, false)
-	if bgra != 0 { swap_document_raster_channels(pixels, width, height, width * 4) }
-	return i32(ok)
+	return matrices
 }

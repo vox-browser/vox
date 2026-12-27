@@ -93,10 +93,10 @@ fn test_color_blur_rejects_invalid_or_oversized_inputs_before_writing() {
 	assert document_color_blur(src.data, 4, 4, 16, dst.data, 8, 1, 0, 4, 4) == 0
 	assert document_color_blur(src.data, 0, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
 	assert document_color_blur(unsafe { nil }, 4, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
-	wide := ColorBlurStage{5, 0, 0, 4, 4}
+	wide := ColorBlurStage{5, 0, 0, 4, 4, [][20]f32{}}
 	assert document_color_blurs(src.data, 4, 4, 16, dst.data, []) == 0
-	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{6, 1, 0, 4, 4}]) == 0
-	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{2, 0, 0, 4, 4}]) == 0
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{6, 1, 0, 4, 4, [][20]f32{}}]) == 0
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{2, 0, 0, 4, 4, [][20]f32{}}]) == 0
 	assert document_color_blurs(src.data, 4, 4, 16, dst.data, []ColorBlurStage{len: 17, init: wide}) == 0
 	assert dst.all(it == 37)
 }
@@ -113,7 +113,7 @@ fn test_consecutive_wide_blurs_keep_the_reduced_grid_until_the_last_row_resolve(
 			src[p + 3] = 255
 		}
 	}
-	stages := [ColorBlurStage{5, 30, 30, 16, 16}, ColorBlurStage{5, 15, 15, 46, 46}]
+	stages := [ColorBlurStage{5, 30, 30, 16, 16, [][20]f32{}}, ColorBlurStage{5, 15, 15, 46, 46, [][20]f32{}}]
 	mut full := []u8{len: src.len}
 	mut part := []u8{len: 76 * 8 * 4, init: 37}
 	assert document_color_blurs(src.data, 76, 76, 304, full.data, stages) == 1
@@ -209,4 +209,35 @@ fn test_color_blur_composites_pitched_backdrop_without_touching_padding() {
 	}
 	assert dst[32 * 4 * 4..].all(it == 37)
 	assert base == before
+}
+
+fn test_wide_blur_clamps_each_straight_color_matrix_before_blending() {
+	// Half-opaque red over green. Double red, clamp, then halve red and
+	// alpha. Applying the matrices to premultiplied bytes gives too much red.
+	mut src := []u8{len: 64 * 64 * 4}
+	mut base := []u8{len: src.len}
+	for i in 0 .. 64 * 64 {
+		src[i * 4] = 128
+		src[i * 4 + 3] = 128
+		base[i * 4 + 1] = 255
+		base[i * 4 + 3] = 255
+	}
+	matrices := [
+		[f32(2), 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]!,
+		[f32(.5), 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, .5, 0]!,
+	]
+	mut dst := []u8{len: src.len, init: 37}
+	assert document_color_blur(src.data, 64, 64, 256, dst.data, 6, 0, 0, 64, 64,
+		matrices: matrices
+	) == 0
+	assert dst.all(it == 37)
+	assert document_color_blur(src.data, 64, 64, 256, dst.data, 6, 0, 0, 64, 64,
+		matrices: matrices
+		backdrop: base.data
+		backdrop_pitch: 256
+	) == 1
+	p := (32 * 64 + 32) * 4
+	for c, value in [32, 191, 0, 255] {
+		assert math.abs(int(dst[p + c]) - value) <= 1
+	}
 }

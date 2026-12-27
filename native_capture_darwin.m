@@ -3121,7 +3121,8 @@ void native_begin_spatial_css_filter_layer(float width, float height) {
 void native_end_css_filter_layer(void);
 
 extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float,
-	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t *);
+	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t *,
+	NativeCSSFilterOperation *, int32_t);
 
 extern int32_t vox_document_blur_chain(uint8_t *, int32_t, uint8_t *, int32_t, int32_t, int32_t,
 	NativeCSSFilterOperation *, int32_t, float, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint8_t *);
@@ -3167,7 +3168,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	CGFloat scale = layer->scale;
 	// Operations wrap their inputs, so the last entry runs first.
 	if (!(scale >= 1 && scale == floor(scale))) return 0;
-	size_t blur = 0;
+	size_t blur = 0, outer_blur = 0;
 	int blurs = 0, pad = 0;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
 		int kind = layer->operations[i].kind;
@@ -3175,6 +3176,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 			float radius = layer->operations[i].first * scale;
 			if (!(radius >= 0.03f && radius <= 64)) return 0;
 			pad += (int)ceilf(3 * radius);
+			if (!blurs) outer_blur = i;
 			blur = i;
 			blurs++;
 		} else if (kind != 2 && kind != 3) return 0;
@@ -3225,10 +3227,9 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	CFDataSetLength(data, w * h * 4);
 	uint8_t *output = CFDataGetMutableBytePtr(data);
 	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
-	// Only a final wide blur may see the backdrop. Subsequent color
-	// filters must operate on the isolated pixels, including their alpha.
-	const NativeCSSFilterOperation *outer = &layer->operations[0];
-	uint8_t *backdrop = !bgra && outer->kind == 0 && outer->first * scale > 4
+	// The outermost blur resolves its trailing color filters in the
+	// same pass when the underlying document pixels are available.
+	uint8_t *backdrop = !bgra && layer->operations[outer_blur].first * scale > 4
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;
@@ -3256,8 +3257,9 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 				layer->operations + blur + 1, before))
 			&& vox_document_color_blur(source, w, h, (int)pitch, output, sigma,
 				ink_x - left, ink_y - top, ink_width, ink_height,
-				(int32_t)round(top - origin_y * scale), tile_height, rows, backdrop)
-			&& (!blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
+				(int32_t)round(top - origin_y * scale), tile_height, rows, backdrop,
+				layer->operations, backdrop ? (int)blur : 0)
+			&& (backdrop || !blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
 		free(copy);
 	}
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;

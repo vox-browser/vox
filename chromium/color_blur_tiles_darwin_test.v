@@ -2,6 +2,7 @@
 module main
 
 import math
+import painting
 
 fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	// A 64x52 opaque rectangle at (688,199), with 21 pixels of padding.
@@ -19,7 +20,7 @@ fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	before := src.clone()
 	mut dst := []u8{len: 106 * 94 * 4, init: 37}
 	assert draw_document_color_blur(src.data, 106, 94, i32(pitch), dst.data, 7, 21, 21, 64, 52,
-		178, 256, 3, unsafe { nil }) == 1
+		178, 256, 3, unsafe { nil }, unsafe { nil }, 0) == 1
 	for i, alpha in [152, 138, 124, 110, 95, 82, 64, 52, 43, 34, 27, 20, 16, 12, 8, 6] {
 		p := ((249 + i - 178) * 106 + 53) * 4
 		assert math.abs(int(dst[p + 3]) - alpha) <= 1, 'y=${249 + i} coverage=${dst[p + 3]}'
@@ -31,7 +32,7 @@ fn test_wide_blur_samples_the_owning_tile_across_a_row_boundary() {
 	// In an independent picture that fits on one tile, no input is cut.
 	mut local := []u8{len: dst.len}
 	assert draw_document_color_blur(src.data, 106, 94, i32(pitch), local.data, 7, 21, 21, 64,
-		52, 0, 256, 1, unsafe { nil }) == 1
+		52, 0, 256, 1, unsafe { nil }, unsafe { nil }, 0) == 1
 	assert local[((255 - 178) * 106 + 53) * 4 + 3] in [u8(69), 70, 71]
 	assert src == before
 }
@@ -162,6 +163,59 @@ fn test_blur_chain_blends_only_the_final_sample_into_each_owned_tile_pixel() {
 		p := ((sample[1] + 102) * 466 + sample[0] - 167) * 4
 		for c in 0 .. 3 {
 			assert math.abs(int(dst[p + c]) - sample[2]) <= 1, 'x=${sample[0]} y=${sample[1]} channel=${c}'
+		}
+		assert dst[p + 3] == 255
+	}
+}
+
+fn test_outer_opacity_is_applied_once_after_both_wide_blurs() {
+	mut src := []u8{len: 64 * 52 * 4}
+	for i in 0 .. 64 * 52 {
+		src[4 * i + 3] = 255
+	}
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: .5, second: f32(int(painting.ColorFilterType.opacity))},
+		C.NativeCSSFilterOperation{kind: 0, first: 22},
+		C.NativeCSSFilterOperation{kind: 0, first: 45},
+	]
+	mut dst := []u8{len: 466 * 454 * 4, init: 255}
+	for _ in 0 .. 8 {
+		assert draw_document_blur_chain(src.data, 256, dst.data, 466, 454, 0, ops.data, 3,
+			1, 201, 167, -102, 832, 256, 1, 3, dst.data) == 1
+	}
+	// Chromium over white. In the fringe, the unrounded alpha times
+	// opacity stays below half a level for each draw.
+	for sample in [[307, 0, 255], [437, 108, 139], [274, 158, 247], [268, 208, 255]] {
+		p := ((sample[1] + 102) * 466 + sample[0] - 167) * 4
+		assert math.abs(int(dst[p]) - sample[2]) <= 1
+		assert dst[p + 3] == 255
+	}
+}
+
+fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
+	// A 64x52 split rectangle at (48,49) with 30px of filter padding.
+	mut src := []u8{len: 64 * 52 * 4}
+	for i in 0 .. 64 * 52 {
+		rgba := if i % 64 < 32 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
+		for c in 0 .. 4 {
+			src[4 * i + c] = rgba[c]
+		}
+	}
+	for index, kind in [painting.ColorFilterType.brightness, painting.ColorFilterType.opacity] {
+		amount := if index == 0 { f32(1.7) } else { f32(.5) }
+		ops := [
+			C.NativeCSSFilterOperation{kind: 0, first: 5},
+			C.NativeCSSFilterOperation{kind: 2, first: amount, second: f32(int(kind))},
+			C.NativeCSSFilterOperation{kind: 0, first: 5},
+		]
+		mut dst := []u8{len: 124 * 112 * 4, init: 255}
+		assert draw_document_blur_chain(src.data, 256, dst.data, 124, 112, 0, ops.data, 3,
+			1, 30, 18, 19, 832, 256, 1, 3, dst.data) == 1
+		// Chromium over white. An intermediate byte surface shifts red by two.
+		sample := [[60, 51, 134, 193, 255], [65, 50, 191, 207, 249]][index]
+		p := ((sample[1] - 19) * 124 + sample[0] - 18) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[2 + c]) <= 1, '${kind} channel=${c} actual=${dst[p + c]}'
 		}
 		assert dst[p + 3] == 255
 	}

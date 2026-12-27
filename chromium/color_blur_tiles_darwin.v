@@ -53,16 +53,19 @@ fn (span BlurTileSpan) work_range(pad int) (int, int) {
 // the rows owned by this tile. The caller discards the image on failure.
 @[export: 'vox_document_color_blur']
 fn draw_document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32,
-	ink_x i32, ink_y i32, ink_width i32, ink_height i32, first_y i32, tile_height i32, rows i32, backdrop &u8) i32 {
+	ink_x i32, ink_y i32, ink_width i32, ink_height i32, first_y i32, tile_height i32, rows i32, backdrop &u8,
+	colors &C.NativeCSSFilterOperation, color_count i32) i32 {
 	if src == unsafe { nil } || dst == unsafe { nil } || width <= 0 || height <= 0
 		|| int(width) * height > 1024 * 1024 || pitch < width * 4 || !(sigma >= .03 && sigma <= 64) {
 		return 0
 	}
+	matrices := blur_color_matrices(colors, color_count) or { return 0 }
 	if tile_height <= 2 || rows <= 1 || !ggshape.color_blur_downsamples(sigma) {
 		return ggshape.document_color_blur(src, width, height, pitch, dst, sigma, ink_x, ink_y,
 			ink_width, ink_height,
 			backdrop: backdrop
 			backdrop_pitch: width * 4
+			matrices: matrices
 		)
 	}
 	first := geometry_tile_owner(first_y, tile_height, rows)
@@ -83,6 +86,7 @@ fn draw_document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, 
 				unsafe { &u8(nil) }
 			}
 			backdrop_pitch: width * 4
+			matrices: matrices
 			output_y: i32(tile.first - start)
 			output_height: i32(tile.last - tile.first)
 		) == 0 {

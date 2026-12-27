@@ -35,20 +35,34 @@ static bool vox_shadow_make_pipeline(bool render, bool composite) {
         @"i=0;i<info.x;i++) {float2 tap=float2(weights[i]); float2 "
         @"dir=info.y==0?float2(1,0):float2(0,1); "
         @"sum+=tap.y*src.sample(s,coord+float2(tap.x*dir));}} "
-        @"return sum;}";
+        @"return sum;}"
+        @"float4 filter_colors(float4 c, constant float* matrices, int count){"
+        // CSS color matrices act on straight colors. Clamp after each
+        // operation, then premultiply once for the next pass.
+        @"if(count==0 || c.a==0) return c;"
+        @"c.rgb/=c.a;"
+        @"for(int i=0;i<count;i++) {float4 v;"
+        @"for(int row=0;row<4;row++){constant float* a=matrices+20*i+5*row;"
+        @"v[row]=dot(float4(a[0],a[1],a[2],a[3]),c)+a[4];}"
+        @"c=saturate(v);}"
+        @"return float4(c.rgb*c.a,c.a);}";
     NSString *entry = render
         ? @"vertex float4 filter_triangle(uint i [[vertex_id]]) {"
           @"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};return float4(p[i],0,1);}"
           @"fragment float4 filter_fragment(float4 p [[position]],"
           @"texture2d<float,access::sample> src [[texture(0)]],"
           @"constant float4& m [[buffer(0)]],constant float2* weights [[buffer(1)]],"
-          @"constant int2& info [[buffer(2)]]) {return filter_value(src,p.xy*m.xy+m.zw,weights,info);}"
+          @"constant int2& info [[buffer(2)]],constant int& count [[buffer(3)]],"
+          @"constant float* matrices [[buffer(4)]]) {"
+          @"float4 c=filter_value(src,p.xy*m.xy+m.zw,weights,info);"
+          @"return filter_colors(c,matrices,count);}"
         : @"kernel void filter(texture2d<float,access::sample> src [[texture(0)]],"
           @"texture2d<float,access::write> dst [[texture(1)]],"
           @"constant float4& m [[buffer(0)]],constant float2* weights [[buffer(1)]],"
-          @"constant int2& info [[buffer(2)]],uint2 p [[thread_position_in_grid]]) {"
+          @"constant int2& info [[buffer(2)]],constant int& count [[buffer(3)]],"
+          @"constant float* matrices [[buffer(4)]],uint2 p [[thread_position_in_grid]]) {"
           @"if(p.x>=dst.get_width()||p.y>=dst.get_height()) return;"
-          @"dst.write(filter_value(src,(float2(p)+.5)*m.xy+m.zw,weights,info),p);}";
+          @"dst.write(filter_colors(filter_value(src,(float2(p)+.5)*m.xy+m.zw,weights,info),matrices,count),p);}";
     NSError *error = nil;
     id<MTLLibrary> library = [vox_shadow_device newLibraryWithSource:[common stringByAppendingString:entry]
                                                            options:nil error:&error];
@@ -86,7 +100,7 @@ static bool vox_shadow_make_pipeline(bool render, bool composite) {
 
 static bool vox_shadow_encode_render(id<MTLCommandBuffer> command, id<MTLTexture> input,
                                     id<MTLTexture> output, float *mapping, float *pairs, int info[2],
-                                    bool composite) {
+                                    bool composite, const float *matrices, int count) {
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
   pass.colorAttachments[0].texture = output;
   pass.colorAttachments[0].loadAction = composite ? MTLLoadActionLoad : MTLLoadActionDontCare;
@@ -98,13 +112,17 @@ static bool vox_shadow_encode_render(id<MTLCommandBuffer> command, id<MTLTexture
   [enc setFragmentBytes:mapping length:16 atIndex:0];
   [enc setFragmentBytes:pairs length:28 * 8 atIndex:1];
   [enc setFragmentBytes:info length:8 atIndex:2];
+  [enc setFragmentBytes:&count length:sizeof(count) atIndex:3];
+  if (count) [enc setFragmentBytes:matrices length:count * 20 * sizeof(float) atIndex:4];
+  else [enc setFragmentBytes:&count length:sizeof(count) atIndex:4];
   [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
   [enc endEncoding];
   return true;
 }
 
 static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTexture> input,
-                                     id<MTLTexture> output, float *mapping, float *pairs, int info[2]) {
+                                     id<MTLTexture> output, float *mapping, float *pairs, int info[2],
+                                     const float *matrices, int count) {
   id<MTLComputeCommandEncoder> enc = [command computeCommandEncoder];
   if (!enc) return false;
   [enc setComputePipelineState:vox_shadow_pipeline];
@@ -113,6 +131,9 @@ static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTextur
   [enc setBytes:mapping length:16 atIndex:0];
   [enc setBytes:pairs length:28 * 8 atIndex:1];
   [enc setBytes:info length:8 atIndex:2];
+  [enc setBytes:&count length:sizeof(count) atIndex:3];
+  if (count) [enc setBytes:matrices length:count * 20 * sizeof(float) atIndex:4];
+  else [enc setBytes:&count length:sizeof(count) atIndex:4];
   [enc dispatchThreads:MTLSizeMake(output.width, output.height, 1)
       threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
   [enc endEncoding];
@@ -122,6 +143,8 @@ static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTextur
 typedef struct {
   int32_t width, height, count, direction;
   float mapping[4];
+  const float *matrices;
+  int32_t matrix_count;
 } VoxBlurPass;
 
 static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *dst,
@@ -132,10 +155,13 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
     return 0;
   for (int i = 0; i < length; i++) {
     VoxBlurPass *pass = &passes[i];
+    if (pass->matrix_count < 0 || pass->matrix_count > 15 ||
+        (pass->matrix_count && (!pass->matrices || channels != 4))) return 0;
     if (pass->width <= 0 || pass->height <= 0 || pass->width > 16384 ||
         pass->height > 16384 || pass->count < 0 || pass->count > 28)
       return 0;
   }
+  if (passes[length - 1].matrix_count && !backdrop) return 0;
   if (backdrop && (channels != 4 || backdrop_pitch < passes[length - 1].width * 4)) return 0;
   @autoreleasepool {
     if (!vox_shadow_device) {
@@ -192,8 +218,8 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
         [output replaceRegion:MTLRegionMake2D(0, 0, pass->width, pass->height)
                   mipmapLevel:0 withBytes:backdrop bytesPerRow:backdrop_pitch];
       ok = output && (render || composite
-          ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info, composite)
-          : vox_shadow_encode_compute(command, input, output, pass->mapping, pairs, info));
+          ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info, composite, pass->matrices, pass->matrix_count)
+          : vox_shadow_encode_compute(command, input, output, pass->mapping, pairs, info, pass->matrices, pass->matrix_count));
       VOX_SHADOW_RELEASE(input);
       input = output;
     }
@@ -214,6 +240,6 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
 static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
                                   int count, int direction) {
-  VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}};
+  VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}, NULL, 0};
   return vox_filter_passes(src, sw, sh, sw, dst, pairs, &pass, 1, 1, NULL, 0);
 }
