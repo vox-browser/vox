@@ -5,40 +5,47 @@ import math
 
 // Non-composited opacity groups have no independent grid. Their filter
 // input still follows the document's tile rows and scroll position.
-fn (app &BrowserApp) try_end_chromium_blur(page_y f32) i32 {
+fn (app &BrowserApp) try_end_chromium_blur(page_x f32, page_y f32) i32 {
 	grid := document_geometry_grid
 	if grid.height <= 2 && app.chromium_raster_grids.len > 0 {
 		root := app.chromium_raster_grids[0]
-		return C.native_try_end_chromium_blur(f64(page_y) - app.scroll_y,
-			i32(root.tile_height), i32(root.rows))
+		return C.native_try_end_chromium_blur(page_x, f64(page_y) - app.scroll_y,
+			i32(root.tile_width), i32(root.tile_height), i32(root.columns), i32(root.rows))
 	}
-	origin := if grid.clips_negative_origin {
-		f64(page_y) - app.scroll_y
-	} else {
-		f64(page_y) + grid.origin_y / C.native_raster_device_pixel_ratio()
-	}
-	return C.native_try_end_chromium_blur(origin, i32(grid.height), i32(grid.rows))
+	scale := C.native_raster_device_pixel_ratio()
+	x := if grid.clips_negative_origin { f64(page_x) } else { f64(page_x) + grid.origin_x / scale }
+	y := if grid.clips_negative_origin { f64(page_y) - app.scroll_y } else { f64(page_y) + grid.origin_y / scale }
+	return C.native_try_end_chromium_blur(x, y, i32(grid.width), i32(grid.height),
+		i32(grid.columns), i32(grid.rows))
 }
 
-// The tile owns [top, bottom), but reads an extra border texel at each
-// internal edge plus the support of all the remaining blur kernels.
-struct BlurTileRows {
-	top    int
-	bottom int
-	height int
+// Along either axis a tile owns [first, last), but reads its border texels
+// and the support of the remaining kernels. The end tiles publish all the
+// padded pixels, even when the canvas will eventually clip that padding.
+struct BlurTileSpan {
+	first int
+	last  int
+	size  int
+	low   int
+	high  int
 }
 
-fn blur_tile_rows(row int, first int, last int, first_y int, tile_height int, height int) BlurTileRows {
-	origin := row * (tile_height - 2) - first_y
-	return BlurTileRows{
-		top: if row == first { 0 } else { origin + 1 }
-		bottom: if row == last { height } else { origin + tile_height - 1 }
-		height: height
+fn blur_tile_span(index int, first int, last int, offset int, step int, size int) BlurTileSpan {
+	if step <= 2 {
+		return BlurTileSpan{0, size, size, 0, size}
+	}
+	origin := index * (step - 2) - offset
+	return BlurTileSpan{
+		first: if index == first { 0 } else { origin + 1 }
+		last: if index == last { size } else { origin + step - 1 }
+		size: size
+		low: origin
+		high: origin + step
 	}
 }
 
-fn (tile BlurTileRows) input_rows(pad int) (int, int) {
-	return math.max(0, tile.top - 1 - pad), math.min(tile.height, tile.bottom + 1 + pad)
+fn (span BlurTileSpan) work_range(pad int) (int, int) {
+	return math.max(0, span.first - 1 - pad), math.min(span.size, span.last + 1 + pad)
 }
 
 // Each tile downsamples about the center of the ink in its own input
@@ -59,16 +66,16 @@ fn draw_document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, 
 	last := geometry_tile_owner(int(first_y) + height - 1, tile_height, rows)
 	pad := int(math.ceil(f64(3 * sigma)))
 	for row in first .. last + 1 {
-		tile := blur_tile_rows(row, first, last, first_y, tile_height, height)
-		start, end := tile.input_rows(pad)
+		tile := blur_tile_span(row, first, last, first_y, tile_height, height)
+		start, end := tile.work_range(pad)
 		ink_top := math.max(start, int(ink_y))
 		ink_bottom := math.min(end, int(ink_y) + ink_height)
 		source := unsafe { src + start * pitch }
-		target := unsafe { dst + tile.top * width * 4 }
+		target := unsafe { dst + tile.first * width * 4 }
 		if ggshape.document_color_blur(source, width, i32(end - start), pitch, target, sigma,
 			ink_x, i32(ink_top - start), ink_width, i32(ink_bottom - ink_top),
-			output_y: i32(tile.top - start)
-			output_height: i32(tile.bottom - tile.top)
+			output_y: i32(tile.first - start)
+			output_height: i32(tile.last - tile.first)
 		) == 0 {
 			return 0
 		}

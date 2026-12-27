@@ -53,7 +53,7 @@ fn test_chromium_blur_chain_preserves_pitched_ink_and_tile_boundary_pixels() {
 	ops := [C.NativeCSSFilterOperation{kind: 0, first: 2}, C.NativeCSSFilterOperation{kind: 0, first: 7}]
 	mut dst := []u8{len: 86 * 78 * 4, init: 37}
 	assert draw_document_blur_chain(src.data, i32(pitch), dst.data, 86, 78, 0,
-		ops.data, 2, 1, 27, 213, 256, 3) == 1
+		ops.data, 2, 1, 27, 0, 213, 0, 256, 0, 3) == 1
 	assert src == before
 	// Chromium's RGB values over white at x=16 in the source.
 	for y, rgb in [[138, 32, 149], [139, 35, 151], [141, 39, 152], [144, 45, 155], [149, 53, 159]] {
@@ -82,7 +82,7 @@ fn test_adjacent_wide_blurs_round_reduced_coverage_before_clipping_the_next_inpu
 	// including symmetric pixels on either side of the tile boundary.
 	mut dst := []u8{len: 140 * 132 * 4}
 	assert draw_document_blur_chain(src.data, 128, dst.data, 140, 132, 0,
-		ops.data, 3, 1, 54, 189, 256, 3) == 1
+		ops.data, 3, 1, 54, 0, 189, 0, 256, 0, 3) == 1
 	for i, rgb in [[252, 231, 233], [232, 229, 251], [169, 87, 173]] {
 		x := 70 + [-18, 16, 0][i]
 		dy := [21, 21, 1][i]
@@ -94,4 +94,50 @@ fn test_adjacent_wide_blurs_round_reduced_coverage_before_clipping_the_next_inpu
 			}
 		}
 	}
+}
+
+fn test_repeated_wide_blurs_clip_the_intermediate_grid_to_the_physical_tile() {
+	// A 64x52 red/blue split with 201 pixels of total blur support.
+	// Chromium's 800px viewport uses an 832px tile. Even with just one
+	// column, the next grid is centered on the part needed by that tile.
+	mut src := []u8{len: 64 * 52 * 4}
+	for i in 0 .. 64 * 52 {
+		channel := if i % 64 < 32 { 0 } else { 2 }
+		src[i * 4 + channel] = 255
+		src[i * 4 + 3] = 255
+	}
+	ops := [C.NativeCSSFilterOperation{kind: 0, first: 22},
+		C.NativeCSSFilterOperation{kind: 0, first: 45}]
+	mut dst := []u8{len: 466 * 454 * 4}
+	// Source origin, sample offset from that origin, and RGB over white.
+	for sample in [[0, 99, 23, -28, 241, 226, 240], [736, 99, 53, 17, 229, 210, 235],
+		[368, 0, -21, 0, 246, 228, 238]] {
+		// Reproduce the same left and right cuts at an internal seam.
+		// The second column starts at 254 and the first ends at 256.
+		for columns in [1, 2] {
+			if columns == 2 && sample[1] == 0 { continue }
+			width := if columns == 1 { 832 } else { 256 }
+			x := if columns == 1 { sample[0] } else if sample[0] == 0 { 254 } else { 160 }
+			assert draw_document_blur_chain(src.data, 256, dst.data, 466, 454, 0, ops.data, 2,
+				1, 201, i32(x - 201), i32(sample[1] - 201), i32(width), 256, i32(columns), 3) == 1
+			p := ((201 + sample[3]) * 466 + 201 + sample[2]) * 4
+			for c in 0 .. 3 {
+				actual := int(dst[p + c]) + 255 - dst[p + 3]
+				assert math.abs(actual - sample[4 + c]) <= 1, 'x=${x} y=${sample[1]} channel=${c} actual=${actual}'
+			}
+		}
+	}
+}
+
+fn test_blur_tile_columns_share_borders_but_publish_each_pixel_once() {
+	// The padded image starts at x=22. Columns overlap at x=254 and 255.
+	x := blur_axis(22, 466, 256, 3, true)
+	assert x.first == 0 && x.last == 1
+	left := blur_tile_span(0, x.first, x.last, 22, x.step, 466)
+	right := blur_tile_span(1, x.first, x.last, 22, x.step, 466)
+	assert left.first == 0 && left.last == 233
+	assert right.first == left.last && right.last == 466
+	assert left.high == 234 && right.low == 232
+	start, end := right.work_range(201)
+	assert start == 31 && end == 466
 }

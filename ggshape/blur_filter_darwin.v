@@ -119,9 +119,9 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 // The centered grid can include a partial texel beyond each ink edge.
 // Map the whole padded texture back to device space and round outwards
 // before clipping the next wide blur's input to its tile.
-pub fn (stage ColorBlurStage) wide_vertical_outset() int {
-	half := blur_grid_half_extent(stage.ink_height, f32(4) / stage.sigma)
-	return int(math.ceil((f64(half) + 12) * stage.sigma / 4 - f64(stage.ink_height) * .5))
+pub fn wide_blur_outset(length i32, sigma f32) int {
+	half := blur_grid_half_extent(length, f32(4) / sigma)
+	return int(math.ceil((f64(half) + 12) * sigma / 4 - f64(length) * .5))
 }
 
 // Map each new grid directly into the preceding texture. Enlarging that

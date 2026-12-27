@@ -3124,14 +3124,15 @@ extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uin
 	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 
 extern int32_t vox_document_blur_chain(uint8_t *, int32_t, uint8_t *, int32_t, int32_t, int32_t,
-	NativeCSSFilterOperation *, int32_t, float, int32_t, int32_t, int32_t, int32_t);
+	NativeCSSFilterOperation *, int32_t, float, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 
 extern int32_t vox_apply_blur_colors(uint8_t *, int32_t, int32_t, int32_t,
 	NativeCSSFilterOperation *, int32_t);
 
 // Only consume a pixel-aligned CSS blur chain after its independent
 // output image is ready. Core Image can retry from the untouched layer.
-int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32_t rows) {
+int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
+		int32_t tile_width, int32_t tile_height, int32_t columns, int32_t rows) {
 	if (native_css_filter_overflow_depth || native_css_filter_stack_depth <= 0) return 0;
 	NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
 	if (!layer->active || !layer->operations || !layer->operation_count || layer->operation_count > 16
@@ -3206,7 +3207,8 @@ int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32
 		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
 			output, w, h, bgra, layer->operations,
 			(int)layer->operation_count, (float)scale, pad,
-			(int32_t)round(top - origin_y * scale), tile_height, rows);
+			(int32_t)round(left - origin_x * scale), (int32_t)round(top - origin_y * scale),
+			tile_width, tile_height, columns, rows);
 	} else {
 		uint8_t *source = pixels + top * pitch + left * 4;
 		int before = (int)(layer->operation_count - blur - 1);

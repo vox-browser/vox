@@ -5,12 +5,12 @@ import math
 import platform
 
 // A blur can spread color outside the canvas and a subsequent blur can
-// bring it back. Keep the full support of each kernel until the final draw.
+// bring it back. Include each tile's filter support before cropping its output.
 // The native caller supplies the unpadded ink and a separate padded output.
 @[export: 'vox_document_blur_chain']
 fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, bgra i32,
 	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
-	first_y i32, tile_height i32, rows i32) i32 {
+	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32) i32 {
 	if src == unsafe { nil } || dst == unsafe { nil } || operations == unsafe { nil }
 		|| count < 2 || count > 16 || pad < 1 || pad > 16 * 3 * 64
 		|| width <= 2 * pad || height <= 2 * pad || width > 16384 || height > 16384
@@ -31,36 +31,59 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 
 	work := platform.begin_thread_scratch('CSS blur chain')
 	defer { work.finish() }
-	tiled := downsample && tile_height > 2 && rows > 1
-	first := if tiled { geometry_tile_owner(first_y, tile_height, rows) } else { 0 }
-	last := if tiled { geometry_tile_owner(int(first_y) + height - 1, tile_height, rows) } else { 0 }
-	stride := int(width) * 4
-	mut pixels := []u8{len: stride * height}
-	for row in first .. last + 1 {
-		tile := blur_tile_rows(row, first, last, first_y, tile_height, height)
-		start, end := tile.input_rows(pad)
-		h := i32(end - start)
-		if row != first { unsafe { vmemset(pixels.data, 0, stride * h) } }
-		for y in math.max(start, int(pad)) .. math.min(end, int(height - pad)) {
-			unsafe {
-				vmemcpy(&pixels[(y - start) * stride + pad * 4], src + (y - pad) * pitch,
-					stride - 8 * pad)
+	x := blur_axis(first_x, width, tile_width, columns, downsample)
+	y := blur_axis(first_y, height, tile_height, rows, downsample)
+	mut pixels := []u8{len: int(width) * height * 4}
+	for row in y.first .. y.last + 1 {
+		vertical := blur_tile_span(row, y.first, y.last, first_y, y.step, height)
+		sy, ey := vertical.work_range(pad)
+		for col in x.first .. x.last + 1 {
+			horizontal := blur_tile_span(col, x.first, x.last, first_x, x.step, width)
+			sx, ex := horizontal.work_range(pad)
+			stride := (ex - sx) * 4
+			if row != y.first || col != x.first {
+				unsafe { vmemset(pixels.data, 0, stride * (ey - sy)) }
 			}
-		}
-		if !tile.apply_blur_chain(pixels.data, width, h, start, bgra, operations, count, scale, pad) {
-			return 0
-		}
-		unsafe {
-			vmemcpy(dst + tile.top * stride, &pixels[(tile.top - start) * stride],
-				(tile.bottom - tile.top) * stride)
+			left := math.max(sx, int(pad))
+			right := math.min(ex, int(width - pad))
+			for line in math.max(sy, int(pad)) .. math.min(ey, int(height - pad)) {
+				unsafe {
+					vmemcpy(&pixels[(line - sy) * stride + (left - sx) * 4],
+						src + (line - pad) * pitch + (left - pad) * 4, (right - left) * 4)
+				}
+			}
+			if !apply_blur_chain(horizontal, vertical, pixels.data, i32(ex - sx), i32(ey - sy),
+				sx, sy, bgra, operations, count, scale, pad) {
+				return 0
+			}
+			for line in vertical.first .. vertical.last {
+				unsafe {
+					vmemcpy(dst + (line * width + horizontal.first) * 4,
+						&pixels[(line - sy) * stride + (horizontal.first - sx) * 4],
+						(horizontal.last - horizontal.first) * 4)
+				}
+			}
 		}
 	}
 	return 1
 }
 
+struct BlurAxis {
+	first int
+	last  int
+	step  int
+}
+
+fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxis {
+	if !downsample || step <= 2 || count < 1 { return BlurAxis{} }
+	return BlurAxis{geometry_tile_owner(offset, step, count),
+		geometry_tile_owner(offset + size - 1, step, count), step}
+}
+
 // Operations wrap their inputs. Group only contiguous color matrices,
 // and keep adjacent wide blurs on their reduced grids.
-fn (tile BlurTileRows) apply_blur_chain(pixels &u8, width i32, height i32, start int, bgra i32,
+fn apply_blur_chain(x BlurTileSpan, y BlurTileSpan, pixels &u8, width i32, height i32,
+	sx int, sy int, bgra i32,
 	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int) bool {
 	mut remaining := pad
 	mut stages := []ggshape.ColorBlurStage{cap: count}
@@ -77,7 +100,8 @@ fn (tile BlurTileRows) apply_blur_chain(pixels &u8, width i32, height i32, start
 		if begin == 0 { break }
 		stages.clear()
 		stop = begin
-		mut top, mut end := remaining, tile.height - remaining
+		mut left, mut right := remaining, x.size - remaining
+		mut top, mut bottom := remaining, y.size - remaining
 		for stop > 0 {
 			op := unsafe { operations[stop - 1] }
 			if op.kind != 0 { break }
@@ -86,23 +110,25 @@ fn (tile BlurTileRows) apply_blur_chain(pixels &u8, width i32, height i32, start
 			if stages.len > 0 && !wide { break }
 			// Each pass expands the ink and reduces the support needed by the
 			// next pass. Center the new grid on the tile's own input.
-			input_top, input_end := tile.input_rows(remaining)
-			ink_top := math.max(top, input_top)
-			ink_end := math.min(end, input_end)
+			ink_left := math.max(sx, math.max(left, x.low - remaining))
+			ink_right := math.min(sx + int(width), math.min(right, x.high + remaining))
+			ink_top := math.max(sy, math.max(top, y.low - remaining))
+			ink_bottom := math.min(sy + int(height), math.min(bottom, y.high + remaining))
 			stage := ggshape.ColorBlurStage{
 				sigma: sigma
-				ink_x: i32(remaining)
-				ink_y: i32(ink_top - start)
-				ink_width: i32(width - 2 * remaining)
-				ink_height: i32(ink_end - ink_top)
+				ink_x: i32(ink_left - sx)
+				ink_y: i32(ink_top - sy)
+				ink_width: i32(ink_right - ink_left)
+				ink_height: i32(ink_bottom - ink_top)
 			}
 			stages << stage
 			stop--
 			remaining -= int(math.ceil(f64(3 * sigma)))
 			if !wide { break }
-			// Only the vertical extent can be cut asymmetrically by a tile.
-			outset := stage.wide_vertical_outset()
-			top, end = ink_top - outset, ink_end + outset
+			dx := ggshape.wide_blur_outset(stage.ink_width, sigma)
+			dy := ggshape.wide_blur_outset(stage.ink_height, sigma)
+			left, right = ink_left - dx, ink_right + dx
+			top, bottom = ink_top - dy, ink_bottom + dy
 		}
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages) == 0 {

@@ -342,7 +342,7 @@ fn C.native_set_svg_filter_color_table(id int, channel int, values &u8, count in
 fn C.native_set_svg_filter_node_image(id int, image &gg.Image)
 
 fn C.native_end_css_filter_layer()
-fn C.native_try_end_chromium_blur(origin_y f64, tile_height i32, rows i32) i32
+fn C.native_try_end_chromium_blur(origin_x f64, origin_y f64, tile_width i32, tile_height i32, columns i32, rows i32) i32
 
 fn C.native_end_backdrop_filter_layer(opacity f32)
 
@@ -6330,7 +6330,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		$if macos {
 			if app.ctx.native_rendering {
 				if app.document == unsafe { nil } || app.document.font_rendering_policy() != .chromium
-					|| app.try_end_chromium_blur(page_y) == 0 {
+					|| app.try_end_chromium_blur(page_x, page_y) == 0 {
 					C.native_end_css_filter_layer()
 				}
 				if command.visual_layer().filter_output_clips != unsafe { nil } {
