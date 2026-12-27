@@ -49,27 +49,46 @@ pub:
 	output_height i32 = -1
 }
 
-// A single CSS blur on premultiplied sRGB pixels. All channels use the
-// same weights, so the byte order may be RGBA or BGRA.
+pub struct ColorBlurStage {
+pub:
+	sigma      f32
+	ink_x      i32
+	ink_y      i32
+	ink_width  i32
+	ink_height i32
+}
+
+// All channels use the same weights, so the byte order may be RGBA or BGRA.
 pub fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, sigma f32,
 	ink_x i32, ink_y i32, ink_width i32, ink_height i32, rows ColorBlurRows) i32 {
+	stages := [ColorBlurStage{sigma, ink_x, ink_y, ink_width, ink_height}]!
+	return document_color_blurs(src, width, height, pitch, dst, stages[..], rows)
+}
+
+// Consecutive downsampled blurs share a sigma-4 kernel. Keep the result on
+// its reduced grid until another filter or the final draw needs full pixels.
+pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
+	stages []ColorBlurStage, rows ColorBlurRows) i32 {
 	output_height := if rows.output_height == -1 { height } else { rows.output_height }
 	if src == unsafe { nil } || dst == unsafe { nil } || width <= 0 || height <= 0
 		|| width > 16384 || height > 16384 || pitch < width * 4
-		|| !(sigma >= 0.03 && sigma <= 64) || ink_x < 0 || ink_y < 0 || ink_width <= 0
-		|| ink_height <= 0 || ink_width > width - ink_x || ink_height > height - ink_y
+		|| stages.len == 0 || stages.len > 16
 		|| rows.output_y < 0 || output_height <= 0 || output_height > height - rows.output_y
 		|| C.pthread_main_np() == 0 {
 		return 0
 	}
+	for stage in stages {
+		if !(stage.sigma >= .03 && stage.sigma <= 64) || stage.ink_x < 0 || stage.ink_y < 0
+			|| stage.ink_width <= 0 || stage.ink_height <= 0
+			|| stage.ink_width > width - stage.ink_x || stage.ink_height > height - stage.ink_y
+			|| ((stages.len > 1 || output_height != height) && !color_blur_downsamples(stage.sigma)) {
+			return 0
+		}
+	}
 	work := platform.begin_thread_scratch('CSS blur kernel')
 	defer { work.finish() }
-	scale := if sigma > 4 { f32(4) / sigma } else { f32(1) }
-	mut steps := blur_downsample_steps(scale)
-	if steps == 0 && output_height != height {
-		return 0
-	}
-	mut passes := []C.VoxBlurPass{cap: 7}
+	sigma := stages[0].sigma
+	mut passes := []C.VoxBlurPass{cap: 6 * stages.len + 1}
 	identity := [f32(1), 1, 0, 0]!
 	radius := int(math.ceil(f64(f32(3) * sigma)))
 	if radius <= 2 {
@@ -78,40 +97,67 @@ pub fn document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, s
 		return C.vox_filter_passes(src, width, height, pitch, dst, &kernel[0], passes.data, i32(passes.len), 4)
 	}
 
-	// Center each downsample on the original ink. Rounding the previous
-	// pass's padded dimensions again can add an extra row of partial
-	// coverage, especially when the first resize has an odd extent.
-	cx := f32(ink_x) + f32(ink_width) * .5
-	cy := f32(ink_y) + f32(ink_height) * .5
+	pairs, count := shadow_linear_kernel(math.min(sigma, f32(4)))
+	if !color_blur_downsamples(sigma) {
+		passes << C.VoxBlurPass{width, height, i32(count), 0, identity}
+		passes << C.VoxBlurPass{width, height, i32(count), 1, identity}
+	} else {
+		mut mapping := identity
+		for index, stage in stages {
+			y := if index == stages.len - 1 { rows.output_y } else { i32(0) }
+			mapping = append_wide_blur(mut passes, stage, i32(count), mapping, y)
+		}
+		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping}
+	}
+	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4)
+}
+
+fn blur_grid_half_extent(length i32, scale f32) f32 {
+	return f32(math.ceil(f64(f32(length) * scale * .5)))
+}
+
+// The centered grid can include a partial texel beyond each ink edge.
+// Map the whole padded texture back to device space and round outwards
+// before clipping the next wide blur's input to its tile.
+pub fn (stage ColorBlurStage) wide_vertical_outset() int {
+	half := blur_grid_half_extent(stage.ink_height, f32(4) / stage.sigma)
+	return int(math.ceil((f64(half) + 12) * stage.sigma / 4 - f64(stage.ink_height) * .5))
+}
+
+// Map each new grid directly into the preceding texture. Enlarging that
+// texture to device pixels first would interpolate and round the colors twice.
+fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
+	previous [4]f32, output_y i32) [4]f32 {
+	scale := f32(4) / stage.sigma
+	mut steps := blur_downsample_steps(scale)
+	cx := f32(stage.ink_x) + f32(stage.ink_width) * .5
+	cy := f32(stage.ink_y) + f32(stage.ink_height) * .5
 	mut x, mut y := cx, cy
 	mut current := f32(1)
 	for steps > 0 {
 		next := if steps > 1 { current * f32(.5) } else { scale }
 		ratio := current / next
-		nx := f32(math.ceil(f64(f32(ink_width) * next * .5)))
-		ny := f32(math.ceil(f64(f32(ink_height) * next * .5)))
-		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, [
-			ratio, ratio, x - nx * ratio, y - ny * ratio,
-		]!}
+		// Round from the original ink on each step, excluding the extra
+		// texels added by the preceding resize.
+		nx := blur_grid_half_extent(stage.ink_width, next)
+		ny := blur_grid_half_extent(stage.ink_height, next)
+		mut mapping := [ratio, ratio, x - nx * ratio, y - ny * ratio]!
+		if current == 1 {
+			mapping[0] *= previous[0]
+			mapping[1] *= previous[1]
+			mapping[2] = mapping[2] * previous[0] + previous[2]
+			mapping[3] = mapping[3] * previous[1] + previous[3]
+		}
+		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, mapping}
 		current, x, y = next, nx, ny
 		steps--
 	}
-
-	// Expand the downsampled image by the kernel support once. The
-	// vertical pass reads the already expanded horizontal result.
-	low_sigma := math.min(sigma, f32(4))
-	pairs, count := shadow_linear_kernel(low_sigma)
-	pad := if current < 1 { i32(math.ceil(f64(3 * low_sigma))) } else { i32(0) }
-	w := if current < 1 { 2 * (i32(x) + pad) } else { width }
-	h := if current < 1 { 2 * (i32(y) + pad) } else { height }
-	passes << C.VoxBlurPass{w, h, i32(count), 0, [f32(1), 1, -f32(pad), -f32(pad)]!}
-	passes << C.VoxBlurPass{w, h, i32(count), 1, identity}
-	if current < 1 {
-		passes << C.VoxBlurPass{width, output_height, 0, 0, [
-			current, current, x + pad - cx * current, y + pad + (f32(rows.output_y) - cy) * current,
-		]!}
-	}
-	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4)
+	// The reduced sigma is 4, so the kernel extends 12 texels per side.
+	pad := i32(12)
+	w, h := 2 * (i32(x) + pad), 2 * (i32(y) + pad)
+	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, -f32(pad), -f32(pad)]!}
+	passes << C.VoxBlurPass{w, h, count, 1, [f32(1), 1, 0, 0]!}
+	return [current, current, x + pad - cx * current, y + pad + (f32(output_y) - cy) * current]!
 }
 
 struct ShadowMask {

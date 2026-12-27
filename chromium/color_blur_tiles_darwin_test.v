@@ -64,3 +64,34 @@ fn test_chromium_blur_chain_preserves_pitched_ink_and_tile_boundary_pixels() {
 		}
 	}
 }
+
+fn test_adjacent_wide_blurs_round_reduced_coverage_before_clipping_the_next_input() {
+	// A 32x24 red/blue split centered on the y=255 tile boundary.
+	// At sigma 7, the reduced half-height rounds up from 48/7 to 7.
+	// Including the kernel, that reaches 33.25 device pixels from center.
+	mut src := []u8{len: 32 * 24 * 4}
+	for i in 0 .. 32 * 24 {
+		channel := if i % 32 < 16 { 0 } else { 2 }
+		src[i * 4 + channel] = 255
+		src[i * 4 + 3] = 255
+	}
+	ops := [C.NativeCSSFilterOperation{kind: 0, first: 5},
+		C.NativeCSSFilterOperation{kind: 0, first: 6},
+		C.NativeCSSFilterOperation{kind: 0, first: 7}]
+	// The chain is stored outermost first. Chromium samples over white,
+	// including symmetric pixels on either side of the tile boundary.
+	mut dst := []u8{len: 140 * 132 * 4}
+	assert draw_document_blur_chain(src.data, 128, dst.data, 140, 132, 0,
+		ops.data, 3, 1, 54, 189, 256, 3) == 1
+	for i, rgb in [[252, 231, 233], [232, 229, 251], [169, 87, 173]] {
+		x := 70 + [-18, 16, 0][i]
+		dy := [21, 21, 1][i]
+		for y in [66 - dy, 65 + dy] {
+			p := (y * 140 + x) * 4
+			for c, expected in rgb {
+				actual := int(dst[p + c]) + 255 - dst[p + 3]
+				assert math.abs(actual - expected) <= 1, 'x=${x} y=${y} channel=${c} actual=${actual}'
+			}
+		}
+	}
+}

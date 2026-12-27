@@ -59,10 +59,11 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 }
 
 // Operations wrap their inputs. Group only contiguous color matrices,
-// resolving back to premultiplied bytes at every blur boundary.
+// and keep adjacent wide blurs on their reduced grids.
 fn (tile BlurTileRows) apply_blur_chain(pixels &u8, width i32, height i32, start int, bgra i32,
 	operations &C.NativeCSSFilterOperation, count int, scale f32, pad int) bool {
 	mut remaining := pad
+	mut stages := []ggshape.ColorBlurStage{cap: count}
 	mut stop := count
 	for stop > 0 {
 		mut begin := stop
@@ -74,20 +75,39 @@ fn (tile BlurTileRows) apply_blur_chain(pixels &u8, width i32, height i32, start
 			return false
 		}
 		if begin == 0 { break }
-		stop = begin - 1
-		sigma := unsafe { operations[stop].first } * scale
-		// Each pass expands the ink and reduces the support needed by the
-		// next pass. Wide blurs center their downsampling on this intersection.
-		input_top, input_end := tile.input_rows(remaining)
-		ink_top := math.max(remaining, input_top)
-		ink_end := math.min(tile.height - remaining, input_end)
+		stages.clear()
+		stop = begin
+		mut top, mut end := remaining, tile.height - remaining
+		for stop > 0 {
+			op := unsafe { operations[stop - 1] }
+			if op.kind != 0 { break }
+			sigma := op.first * scale
+			wide := ggshape.color_blur_downsamples(sigma)
+			if stages.len > 0 && !wide { break }
+			// Each pass expands the ink and reduces the support needed by the
+			// next pass. Center the new grid on the tile's own input.
+			input_top, input_end := tile.input_rows(remaining)
+			ink_top := math.max(top, input_top)
+			ink_end := math.min(end, input_end)
+			stage := ggshape.ColorBlurStage{
+				sigma: sigma
+				ink_x: i32(remaining)
+				ink_y: i32(ink_top - start)
+				ink_width: i32(width - 2 * remaining)
+				ink_height: i32(ink_end - ink_top)
+			}
+			stages << stage
+			stop--
+			remaining -= int(math.ceil(f64(3 * sigma)))
+			if !wide { break }
+			// Only the vertical extent can be cut asymmetrically by a tile.
+			outset := stage.wide_vertical_outset()
+			top, end = ink_top - outset, ink_end + outset
+		}
 		// Metal uploads the entire input before writing the result back.
-		if ggshape.document_color_blur(pixels, width, height, width * 4, pixels, sigma,
-			i32(remaining), i32(ink_top - start), i32(width - 2 * remaining),
-			i32(ink_end - ink_top)) == 0 {
+		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages) == 0 {
 			return false
 		}
-		remaining -= int(math.ceil(f64(3 * sigma)))
 	}
 	return remaining == 0
 }

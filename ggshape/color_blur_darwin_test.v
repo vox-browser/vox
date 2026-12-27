@@ -93,7 +93,47 @@ fn test_color_blur_rejects_invalid_or_oversized_inputs_before_writing() {
 	assert document_color_blur(src.data, 4, 4, 16, dst.data, 8, 1, 0, 4, 4) == 0
 	assert document_color_blur(src.data, 0, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
 	assert document_color_blur(unsafe { nil }, 4, 4, 16, dst.data, 1, 0, 0, 4, 4) == 0
+	wide := ColorBlurStage{5, 0, 0, 4, 4}
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, []) == 0
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{6, 1, 0, 4, 4}]) == 0
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, [wide, ColorBlurStage{2, 0, 0, 4, 4}]) == 0
+	assert document_color_blurs(src.data, 4, 4, 16, dst.data, []ColorBlurStage{len: 17, init: wide}) == 0
 	assert dst.all(it == 37)
+}
+
+fn test_consecutive_wide_blurs_keep_the_reduced_grid_until_the_last_row_resolve() {
+	// A 16px red/blue split with two 5px blurs. The second input includes
+	// the first blur's 15px support on each side of the original square.
+	mut src := []u8{len: 76 * 76 * 4}
+	for y in 30 .. 46 {
+		for x in 30 .. 46 {
+			p := (y * 76 + x) * 4
+			channel := if x < 38 { 0 } else { 2 }
+			src[p + channel] = 255
+			src[p + 3] = 255
+		}
+	}
+	stages := [ColorBlurStage{5, 30, 30, 16, 16}, ColorBlurStage{5, 15, 15, 46, 46}]
+	mut full := []u8{len: src.len}
+	mut part := []u8{len: 76 * 8 * 4, init: 37}
+	assert document_color_blurs(src.data, 76, 76, 304, full.data, stages) == 1
+	assert document_color_blurs(src.data, 76, 76, 304, part.data, stages,
+		output_y: 22
+		output_height: 7
+	) == 1
+	for i in 0 .. 7 * 304 {
+		assert math.abs(int(part[i]) - int(full[22 * 304 + i])) <= 1
+	}
+	assert part[7 * 304..].all(it == 37)
+	// Chromium over white. Upsampling between the blurs shifts the red
+	// channel by two at the outer samples and the blue channel at the inner one.
+	for i, rgb in [[249, 233, 240], [240, 233, 249], [224, 181, 211]] {
+		p := ([22, 22, 28][i] * 76 + [32, 43, 35][i]) * 4
+		for c, value in rgb {
+			actual := int(full[p + c]) + 255 - full[p + 3]
+			assert math.abs(actual - value) <= 1, 'sample=${i} channel=${c} actual=${actual}'
+		}
+	}
 }
 
 fn test_color_blur_resolves_only_requested_rows() {
