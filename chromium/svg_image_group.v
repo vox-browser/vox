@@ -144,6 +144,21 @@ fn chromium_svg_image_can_share_recording(command layout.PaintCommand) bool {
 	return boundaries.len == 0 && count > 0
 }
 
+// The image's object-fit origin can differ from the border's content box.
+// Retain fractional inner radii until the clip is rasterized with the paths.
+fn chromium_svg_image_clip(paintable &painting.NavigableContainerViewportPaintable,
+	result painting.NavigableContainerViewportPaintResult) ?[12]f32 {
+	mut r := paintable.border_radii
+	b := paintable.border_widths
+	r.shrink(b.top, b.right, b.bottom, b.left)
+	if !r.has_any_radius() { return none }
+	clip := result.clip_rect
+	return [f32(clip.x - result.nested_rect.x), f32(clip.y - result.nested_rect.y),
+		f32(clip.width), f32(clip.height), f32(r.top_left.horizontal), f32(r.top_left.vertical),
+		f32(r.top_right.horizontal), f32(r.top_right.vertical), f32(r.bottom_right.horizontal),
+		f32(r.bottom_right.vertical), f32(r.bottom_left.horizontal), f32(r.bottom_left.vertical)]!
+}
+
 fn (mut app BrowserApp) draw_chromium_svg_image_group(command layout.PaintCommand,
 	result painting.NavigableContainerViewportPaintResult, page_x f32, page_y f32, scroll_y f64) bool {
 	$if macos {
@@ -181,6 +196,14 @@ fn (mut app BrowserApp) draw_chromium_svg_image_group(command layout.PaintComman
 			[f64(1), 0, 0, 1, f64(result.nested_rect.x), f64(result.nested_rect.y)]!)
 		outer := [f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]),
 			f32(matrix[5])]!
+		paintable := command.nested_viewport_paintable or { return false }
+		// A replaced SVG paints its paths directly through the content clip.
+		// A CSS background instead resolves its picture before the rounded clip.
+		if clip := chromium_svg_image_clip(paintable, result) {
+			return C.native_draw_svg_path_batch(paths.data, paths.len, &outer[0], clip[0],
+				clip[1], clip[2], clip[3], page_x, page_y, f32(scroll_y), f32(app.ctx.width),
+				f32(app.ctx.height), &clip[0], 1, int(ChromiumSVGSurface.inline_path)) != 0
+		}
 		return C.native_draw_svg_path_batch(paths.data, paths.len, &outer[0],
 			f32(result.clip_rect.x - result.nested_rect.x), f32(result.clip_rect.y - result.nested_rect.y), f32(result.clip_rect.width),
 			f32(result.clip_rect.height), page_x, page_y, f32(scroll_y), f32(app.ctx.width),

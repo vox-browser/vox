@@ -4,6 +4,7 @@ module main
 import html
 import stbi
 import layout
+import painting
 import ggshape
 
 fn test_svg_analytic_path_keeps_the_picture_sample_count() {
@@ -277,4 +278,50 @@ fn test_svg_group_resolves_fill_and_stroke_before_rounded_clip() {
 			assert 255 - (ink * 3 + 2) / 5 == expected[channel]
 		}
 	}
+}
+
+fn test_svg_image_clip_keeps_fractional_radii_relative_to_the_fitted_image() {
+	paintable := painting.NavigableContainerViewportPaintable{
+		viewport_rect: painting.Rect{30, 40, 55, 55}
+		nested_rect:   painting.Rect{23, 45, 70, 45}
+		border_radii:  painting.BorderRadiiData{
+			top_left:     painting.BorderRadiusData{29.5, 28.5}
+			bottom_right: painting.BorderRadiusData{13.25, 14.75}
+		}
+		border_widths: painting.PixelBox{top: 1, left: 2, bottom: 3, right: 4}
+	}
+	converter := painting.new_device_pixel_converter(1)!
+	result := paintable.paint(converter) or { panic('missing image geometry') }
+	clip := chromium_svg_image_clip(&paintable, result) or { panic('missing image clip') }
+	assert clip == [f32(7), -5, 55, 55, 27.5, 27.5, 0, 0, 9.25, 11.75, 0, 0]!
+	assert chromium_svg_image_clip(&painting.NavigableContainerViewportPaintable{}, result) == none
+}
+
+fn test_rounded_svg_background_uses_parent_clip_coverage_on_restore() {
+	old := document_svg_grid
+	defer { document_svg_grid = old }
+	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}svg{display:block}</style><svg width="24" height="24">
+		<path d="M1 1H23V23H1Z" fill="#e62f5d" stroke="#129ac2" stroke-width="2.25"
+			stroke-linejoin="round"/></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 1440, 900)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+		.filter(it.kind == 'draw_svg_path')
+	assert commands.len == 1
+	mut paths := []C.VoxGraphitePath{}
+	mut stops := [][]f32{}
+	mut colors := PaintColorCache{}
+	assert colors.append_chromium_svg_paints(&commands[0], 1, mut paths, mut stops)
+	assert paths.len == 2
+	parent := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	r := f32(24) * f32(.26)
+	clip := [f32(0), 0, 24, 24, r, r, r, r, r, r, r, r]!
+	mut pixels := []u8{len: 24 * 24 * 4, init: 255}
+	assert draw_document_svg_pixels(pixels.data, 24, 24, 96, 1, 390, 5, paths.data, 2,
+		&parent[0], &clip[0], &clip[0], 1, i32(ChromiumSVGSurface.image)) == 1
+	// Chromium over white at (412,26) on a 24px square with 26% corners.
+	offset := (21 * 24 + 22) * 4
+	assert pixels[offset..offset + 4] == [u8(88), 184, 212, 255]
 }

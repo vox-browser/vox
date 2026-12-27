@@ -657,10 +657,12 @@ fn draw_document_svg_pixels(pixels &u8, width i32, height i32, pitch i32, backdr
 		for i in 0 .. int(count) { converted << document_p3_path(unsafe { paths[i] }) }
 	}
 	draws := if converted.len > 0 { converted.data } else { paths }
-	// An opacity group's paths choose their own sample count inside the
-	// saved layer. Forcing MSAA on the parent changes the clip on restore.
+	// Opacity groups and rounded background pictures choose their sample
+	// count inside the layer. Forcing parent MSAA changes the clip on restore.
 	flags := if surface == i32(ChromiumSVGSurface.opacity_group) {
 		i32(ggshape.svg_hard_viewport | ggshape.svg_isolated)
+	} else if surface == i32(ChromiumSVGSurface.image) && clip_count > 0 {
+		i32(ggshape.svg_hard_viewport)
 	} else if surface == i32(ChromiumSVGSurface.inline_path) && clip_count > 0 {
 		i32(ggshape.svg_force_msaa | ggshape.svg_hard_viewport | ggshape.svg_direct_clip)
 	} else {

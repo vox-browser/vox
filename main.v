@@ -6546,11 +6546,17 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			result := paintable.paint(converter) or { return }
 			$if macos {
 				if app.ctx.native_rendering {
+					// The GPU batch owns its rounded content clip. Keep the native
+					// clip for ordinary replay and existing rectangular viewports.
+					rounded := paintable.border_radii.has_any_radius()
+					if rounded && app.draw_chromium_svg_image_group(*command, result, page_x, page_y, scroll_y) {
+						return
+					}
 					radii := result.clip_radii
 					C.native_begin_clip()
 					C.native_add_corner_rounded_clip(f32(result.clip_rect.x), f32(result.clip_rect.y), f32(result.clip_rect.width), f32(result.clip_rect.height), f32(radii.top_left.horizontal), f32(radii.top_left.vertical), f32(radii.top_right.horizontal), f32(radii.top_right.vertical), f32(radii.bottom_right.horizontal), f32(radii.bottom_right.vertical), f32(radii.bottom_left.horizontal), f32(radii.bottom_left.vertical), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 					C.native_add_corner_rounded_clip(f32(result.clip_rect.x), f32(result.clip_rect.y), f32(result.clip_rect.width), f32(result.clip_rect.height), 0, 0, 0, 0, 0, 0, 0, 0, f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
-					if app.draw_chromium_svg_image_group(*command, result, page_x, page_y, scroll_y) {
+					if !rounded && app.draw_chromium_svg_image_group(*command, result, page_x, page_y, scroll_y) {
 						C.native_end_clip()
 						return
 					}
