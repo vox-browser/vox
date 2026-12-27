@@ -2722,7 +2722,7 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 			} else if !append_chromium_partial_border(mut commands, box, border_colors,
 				box_radii, border_rect, opacity)
 				&& !append_chromium_device_uniform_border(mut commands, box, border_colors,
-					box_radii, border_rect, opacity) {
+					box_radii, border_rect, entry.text_offset, opacity) {
 				append_translated_border_commands(mut commands, box.border, border_colors, box.border_styles, box_radii, border_left, border_top, border_width, border_height, opacity, box.snaps_background_rect)
 			}
 		}
@@ -2829,8 +2829,8 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 			chromium_local_border_shadow(mut commands[command_index], box, border_rect)
 			data := commands[command_index].local_border_data
 			if data != unsafe { nil } {
-				commands[command_index].transform = chromium_local_border_transform(data,
-					box.paint_transform, box.own_paint_transform)
+				chromium_apply_local_border_transform(mut commands[command_index], box, border_rect,
+					entry.text_offset)
 			}
 			chromium_local_image_geometry(mut commands[command_index],box,border_rect)
 			chromium_record_corner_shapes(mut commands[command_index], box, border_rect, box_radii)

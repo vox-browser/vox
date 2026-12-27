@@ -234,6 +234,11 @@ fn test_published_before_after_handles_clear_on_layout_teardown_removal_and_rege
 	_ = target.get_pseudo_element_node(int(dom.PseudoElement.after)) or { panic('missing reinserted after') }
 }
 
+fn animation_paint_box_identity(result &DocumentLayoutResult, handle voidptr) voidptr {
+	box := animation_paint_box_for_handle(&result.paint_tree, handle) or { panic('missing paint box') }
+	return voidptr(box)
+}
+
 // vlang.io's demo tabs set `style.transform = "scaleX(…)"` on a progress bar
 // every animation frame. A script transform or opacity change keeps the
 // retained tree like a compositor sample and paints as a full refresh would.
@@ -245,8 +250,10 @@ fn test_script_transform_and_opacity_updates_patch_the_retained_tree() {
 	mut bar := document.get_element_by_id('bar') or { panic('missing bar') }
 	placeholder := bar.as_node().layout_node() or { panic('missing bar layout') }
 	_ = record_retained_display_list(mut document) or { panic('missing initial paint') }
-	mut paint_children := result.paint_tree.children.data
-	// Opacity crossing 1 changes the box's category and rebuilds the tree.
+	// A category change can rebuild just the tab subtree while the document
+	// root stays intact. Track the bar itself across each paint update.
+	mut bar_identity := animation_paint_box_identity(result, placeholder.layout_handle)
+	// Opacity crossing 1 changes the box's category and rebuilds its subtree.
 	// Redundant declarations of unchanged values still patch the tree; a
 	// real color change beside the transform needs the box's own refresh.
 	for step in [['transform:scaleX(0.75)', 'retained', '0.75'],
@@ -257,28 +264,28 @@ fn test_script_transform_and_opacity_updates_patch_the_retained_tree() {
 		bar.set_attribute_value('style', step[0])
 		document.update_layout(.html_event_loop_rendering_update)
 		local := record_retained_display_list(mut document) or { panic('missing updated paint') }
-		assert (result.paint_tree.children.data == paint_children) == (step[1] == 'retained')
+		assert (animation_paint_box_identity(result, placeholder.layout_handle) == bar_identity) == (step[1] == 'retained')
 		box := animation_paint_box_for_handle(&result.paint_tree, placeholder.layout_handle) or { panic('missing retained bar') }
 		assert math.abs(box.own_paint_transform[0] - step[2].f64()) < 0.000001, '${step[0]}: ${box.own_paint_transform}'
 		local_dump := local.dump()
 		refresh_document_paint_tree(document, mut result, 320, 200)
 		assert (record_retained_display_list(mut document) or { panic('missing full paint') }).dump() == local_dump
-		paint_children = result.paint_tree.children.data
+		bar_identity = animation_paint_box_identity(result, placeholder.layout_handle)
 	}
 	// A transform changing together with another paint property, and a
 	// transform disappearing, keep the full refresh.
 	bar.set_attribute_value('style', 'transform:scaleX(0.5);opacity:0.25;background:red')
 	document.update_layout(.html_event_loop_rendering_update)
 	recolored := record_retained_display_list(mut document) or { panic('missing recolored paint') }
-	assert result.paint_tree.children.data != paint_children
+	assert animation_paint_box_identity(result, placeholder.layout_handle) != bar_identity
 	recolored_dump := recolored.dump()
 	refresh_document_paint_tree(document, mut result, 320, 200)
 	assert (record_retained_display_list(mut document) or { panic('missing full paint') }).dump() == recolored_dump
-	paint_children = result.paint_tree.children.data
+	bar_identity = animation_paint_box_identity(result, placeholder.layout_handle)
 	bar.set_attribute_value('style', 'opacity:0.25;background:red')
 	document.update_layout(.html_event_loop_rendering_update)
 	_ = record_retained_display_list(mut document) or { panic('missing untransformed paint') }
-	assert result.paint_tree.children.data != paint_children
+	assert animation_paint_box_identity(result, placeholder.layout_handle) != bar_identity
 }
 
 // Under device layout the node keeps its style in device pixels. A script

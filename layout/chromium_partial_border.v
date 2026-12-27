@@ -17,13 +17,43 @@ pub:
 	origin_y f64
 	transform_context_index int
 	initial_transform painting.Affine
+	paint_origin ?painting.Point
 	corner_shapes [4]f64 = [f64(1), 1, 1, 1]!
 	shape_border_rect LayoutRect
 	shape_border_radii BoxRadii
 }
 
+// Local border geometry is measured from the raw layout origin. When the
+// transform pivot already uses the fragment's rounded origin, translate by
+// that same origin directly. The older inverse correction would snap twice.
+fn chromium_apply_local_border_transform(mut command PaintCommand, box &BlockBox, rect LayoutRect,
+	offset painting.Point) {
+	data := command.local_border_data
+	if box.uses_own_paint_transform_4x4 && box.layout_handle != unsafe { nil } {
+		node := unsafe { &Node(box.layout_handle) }
+		snap_x, snap_y := chromium_box_transform_axes(node, box.own_paint_transform_4x4)
+		if snap_x || snap_y {
+			origin := painting.Point{rect.x + offset.x, rect.y + offset.y}
+			// Rounded fills were localized from an already pixel-snapped rect.
+			if command.kind == 'fill_rounded_rect' || (command.kind == 'fill_rect' && command.radius > 0) {
+				command.x += data.origin_x - origin.x
+				command.y += data.origin_y - origin.y
+			}
+			command.local_border_data = &PaintLocalBorderData{
+				...*data
+				paint_origin: origin
+			}
+		}
+	}
+	command.transform = chromium_local_border_transform(command.local_border_data,
+		box.paint_transform, box.own_paint_transform)
+}
+
 fn chromium_local_border_transform(data &PaintLocalBorderData, full [6]f64,
 	own_value [6]f64) [6]f64 {
+	if origin := data.paint_origin {
+		return multiply_affine(full, translated_affine(origin.x, origin.y))
+	}
 	own := normalized_affine(own_value)
 	mut x := data.origin_x
 	mut y := data.origin_y

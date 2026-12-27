@@ -49,6 +49,17 @@ fn compositor_style_refresh_preserves_box_categories(box &BlockBox, changed &Han
 			|| box.uses_own_paint_transform_4x4 != (!computed_transform_is_none(computed) && node.is_transformable())
 			|| box.chromium_compositor_surface != chromium_transform_needs_surface(node)
 			|| (box.opacity < 1) != (computed.opacity() < 1) { return false }
+		// Switching which axes snap changes cached descendant positions.
+		// A matrix-only update cannot move those commands into the new grid.
+		if box.snaps_background_rect && box.uses_own_paint_transform_4x4 {
+			before_x, before_y := chromium_box_transform_axes(node, box.own_paint_transform_4x4)
+			rect := box.border_box()
+			matrix := css.resolve_computed_transform_4x4_matrix(computed, rect.width, rect.height) or {
+				return false
+			}
+			after_x, after_y := chromium_box_transform_axes(node, matrix)
+			if before_x != after_x || before_y != after_y { return false }
+		}
 	}
 	// Borrow each child: passing a loop copy's address would heap-allocate it.
 	for i in 0 .. box.children.len {
@@ -88,9 +99,7 @@ fn refresh_compositor_paint_styles_in_box(mut box BlockBox, state &LayoutState,
 				mut matrix := css.FloatMatrix4x4.identity()
 				uses_matrix := !computed_transform_is_none(computed) && node.is_transformable()
 				if uses_matrix {
-					reference_box := paintable_box_transform_reference_box(node, computed, used, position, state)
-					matrix = resolved_computed_transform_4x4_matrix(computed, reference_box.x,
-						reference_box.y, reference_box.width, reference_box.height)
+					matrix = resolved_box_paint_transform(node, computed, used, position, state)
 					transform = css.project_plane_to_affine_transform(matrix) or { [f64(0), 0, 0, 0, 0, 0]! }
 				}
 				opacity_changed := box.opacity != f64(computed.opacity())

@@ -29,7 +29,7 @@ fn pixel_snapped_layout_rect_at_scale(rect LayoutRect, scale f64) LayoutRect {
 }
 
 fn append_chromium_device_uniform_border(mut commands []PaintCommand, box &BlockBox,
-	colors BoxColors, radii BoxRadii, rect LayoutRect, opacity f64) bool {
+	colors BoxColors, radii BoxRadii, rect LayoutRect, offset painting.Point, opacity f64) bool {
 	if !box.snaps_background_rect { return false }
 	scale := chromium_paint_pixel_scale(box.layout_handle)
 	own := normalized_affine(box.own_paint_transform)
@@ -39,12 +39,16 @@ fn append_chromium_device_uniform_border(mut commands []PaintCommand, box &Block
 		&& matrix.m13 == 0 && matrix.m23 == 0 && matrix.m31 == 0 && matrix.m32 == 0
 		&& matrix.m33 == 1 && matrix.m34 == 0 && matrix.m41 == 0 && matrix.m42 == 0
 		&& matrix.m43 == 0 && matrix.m44 == 1
-	if scale == 1 && !local { return false }
+	if scale == 1 && !local && offset.is_zero() { return false }
 	// Blink snaps transformed borders in their paint-offset coordinate space.
 	// Snapping absolute edges can add a pixel to a fractional-sized skewed box.
 	paint_rect := pixel_snapped_layout_rect_at_scale(if local {
 		LayoutRect{0, 0, rect.width, rect.height}
-	} else { rect }, scale)
+	} else {
+		// A translation leaves the enclosing fragment's subpixel offset
+		// intact. Snap both edges on the same grid as its background.
+		LayoutRect{rect.x + offset.x, rect.y + offset.y, rect.width, rect.height}
+	}, scale)
 	start := commands.len
 	if !append_chromium_uniform_border_rect(mut commands, box.border, colors, box.border_styles,
 		normalize_box_radii(radii, paint_rect.width, paint_rect.height), paint_rect, opacity) {

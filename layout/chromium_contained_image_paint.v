@@ -1,11 +1,33 @@
 module layout
 
+import css
 import math
 import os
 import painting
 
 const retain_containment_map = os.getenv('VOX_RETAIN_CONTAINMENT_MAP') == '1'
 const containment_walk_diagnostics = os.getenv('VOX_CONTAINMENT_WALK_DIAGNOSTICS') == '1'
+
+struct ChromiumFragmentOrigin {
+	x f64
+	y f64
+	snap_x bool
+	snap_y bool
+	scale f64
+}
+
+// Round in the enclosing fragment's paint space. An unscaled axis keeps
+// its inherited fraction through a scale or translation.
+fn (origin ChromiumFragmentOrigin) adjustment(inherited painting.Point) painting.Point {
+	return painting.Point{
+		x: if origin.snap_x {
+			math.floor((origin.x + inherited.x) * origin.scale + .5) / origin.scale - origin.x
+		} else { inherited.x }
+		y: if origin.snap_y {
+			math.floor((origin.y + inherited.y) * origin.scale + .5) / origin.scale - origin.y
+		} else { inherited.y }
+	}
+}
 
 // Paint-containment fragments snap from the outer fragment inward. Carry the
 // resulting translation separately so the DOM/layout rectangles stay exact.
@@ -22,7 +44,7 @@ fn chromium_contained_fragment_adjustment(node &Node, state &LayoutState) painti
 
 fn chromium_fragment_origin_adjustment(node &Node, state &LayoutState, include_transform_hints bool) painting.Point {
 	if node.document().font_rendering_policy() != .chromium { return painting.Point{} }
-	mut origins := []painting.Point{}
+	mut origins := []ChromiumFragmentOrigin{}
 	if retain_containment_map {
 		if !collect_fragment_origins_with_map(node, state, include_transform_hints, mut origins) { return painting.Point{} }
 	} else {
@@ -49,17 +71,13 @@ fn chromium_fragment_origin_adjustment(node &Node, state &LayoutState, include_t
 	}
 	mut adjustment := painting.Point{}
 	for index := origins.len - 1; index >= 0; index-- {
-		origin := origins[index]
-		adjustment = painting.Point{
-			x: math.floor(origin.x + adjustment.x + .5) - origin.x
-			y: math.floor(origin.y + adjustment.y + .5) - origin.y
-		}
+		adjustment = origins[index].adjustment(adjustment)
 	}
 	return adjustment
 }
 
 fn collect_fragment_origins_with_map(node &Node, state &LayoutState, include_transform_hints bool,
-	mut origins []painting.Point) bool {
+	mut origins []ChromiumFragmentOrigin) bool {
 	mut seen := map[u64]bool{}
 	mut parent := unsafe { node }
 	for {
@@ -74,16 +92,27 @@ fn collect_fragment_origins_with_map(node &Node, state &LayoutState, include_tra
 
 @[inline]
 fn append_fragment_origin(parent &Node, state &LayoutState, include_transform_hints bool,
-	mut origins []painting.Point) {
+	mut origins []ChromiumFragmentOrigin) {
 	styled := parent.as_node_with_style() or { return }
-	if !parent.has_paint_containment()
-		&& !(include_transform_hints && chromium_transform_hint_resets_paint_origin(parent)) {
-		return
-	}
+	reset := parent.has_paint_containment()
+		|| (include_transform_hints && chromium_transform_hint_resets_paint_origin(parent))
+	computed := styled.computed_values()
+	if !reset && (computed_transform_is_none(computed) || !parent.is_transformable()) { return }
 	used := state.try_get(styled) or { return }
+	mut snap_x := reset
+	mut snap_y := reset
+	if !reset {
+		matrix := css.resolve_computed_transform_4x4_matrix(computed, used.border_box_width().to_double(),
+			used.border_box_height().to_double()) or { return }
+		snap_x, snap_y = chromium_box_transform_axes(parent, matrix)
+		if !snap_x && !snap_y { return }
+	}
 	position := paint_cumulative_offset(parent, state, used)
-	origins << painting.Point{
+	origins << ChromiumFragmentOrigin{
 		x: position.x().to_double() - used.padding_left.to_double() - used.border_left.to_double()
 		y: position.y().to_double() - used.padding_top.to_double() - used.border_top.to_double()
+		snap_x: snap_x
+		snap_y: snap_y
+		scale: chromium_paint_pixel_scale(voidptr(parent))
 	}
 }
