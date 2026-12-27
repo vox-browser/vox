@@ -429,7 +429,7 @@ fn test_opacity_between_shadows_attenuates_both_the_mask_and_foreground() {
 	assert dst[68..76] == [u8(0), 128, 0, 128, 0, 128, 0, 128]
 }
 
-fn test_multiple_shadows_reject_incorrect_padding_and_mixed_blurs_before_drawing() {
+fn test_multiple_shadows_reject_incorrect_padding_and_inner_backdrop_before_drawing() {
 	src := split_blur_rectangle()
 	mut dst := []u8{len: 74 * 62 * 4, init: 31}
 	ops := [
@@ -437,8 +437,11 @@ fn test_multiple_shadows_reject_incorrect_padding_and_mixed_blurs_before_drawing
 		C.NativeCSSFilterOperation{kind: 1, second: 1, green: 1, alpha: 1},
 		C.NativeCSSFilterOperation{kind: 1, first: 1, blue: 1, alpha: 1},
 	]
-	assert draw_document_blur_chain(src.data, 256, dst.data, 74, 62, 0, ops.data, 3,
-		1, 5, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	// Only an outer blur may resolve onto the document. A blur between
+	// two shadows must keep the page out of the next shadow's mask.
+	mixed := [ops[1], ops[0], ops[2]]
+	assert draw_document_blur_chain(src.data, 256, dst.data, 74, 62, 0, mixed.data, 3,
+		1, 5, 0, 0, 0, 0, 0, 0, dst.data) == 0
 	assert draw_document_blur_chain(src.data, 256, dst.data, 74, 62, 0, &ops[1], 2,
 		1, 5, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
 	assert dst.all(it == 31)
@@ -474,4 +477,57 @@ fn test_wide_shadow_fanout_is_bounded_before_drawing() {
 	assert draw_document_blur_chain(src.data, 256, dst.data, 214, 202, 0, ops.data, 5,
 		1, 75, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
 	assert dst.all(it == 31)
+}
+
+fn test_blur_input_replayed_by_shadows_counts_toward_the_work_limit() {
+	src := split_blur_rectangle()
+	sharp := C.NativeCSSFilterOperation{kind: 1, first: 2, red: 1, alpha: 1}
+	ops := [sharp, sharp, sharp, sharp, C.NativeCSSFilterOperation{kind: 0, first: 1}]
+	mut dst := []u8{len: 86 * 74 * 4, init: 31}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 86, 74, 0, ops.data, 5,
+		1, 11, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 0
+	assert dst.all(it == 31)
+}
+
+fn test_blurred_shadow_keeps_the_other_branch_when_only_one_hits_the_tile() {
+	// A 24px square and its blue shadow land two tile rows apart.
+	// The final green shadow must still see both in its input.
+	mut src := []u8{len: 24 * 24 * 4}
+	for i in 0 .. 24 * 24 {
+		src[4 * i] = 255
+		src[4 * i + 3] = 255
+	}
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, first: 40, green: 1, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 1, second: 80, blue: 1, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 0, first: 5},
+	]
+	mut dst := []u8{len: 294 * 294 * 4}
+	assert draw_document_blur_chain(src.data, 96, dst.data, 294, 294, 0, ops.data, 3,
+		1, 135, 0, -40, 320, 42, 1, 7, unsafe { nil }) == 1
+	for sample in [[147, 147, 0], [147, 227, 2], [187, 147, 1], [187, 227, 1]] {
+		p := (sample[1] * 294 + sample[0]) * 4
+		assert dst[p + 3] > 230
+		assert dst[p + sample[2]] == dst[p + 3]
+	}
+}
+
+fn test_blur_between_shadows_softens_the_first_copy_before_the_second_merge() {
+	src := [u8(255), 0, 0, 255]
+	ops := [
+		C.NativeCSSFilterOperation{kind: 1, second: 1, green: 1, alpha: 1},
+		C.NativeCSSFilterOperation{kind: 0, first: 1},
+		C.NativeCSSFilterOperation{kind: 1, first: 1, blue: 1, alpha: 1},
+	]
+	mut dst := []u8{len: 11 * 11 * 4}
+	assert draw_document_blur_chain(src.data, 4, dst.data, 11, 11, 0, ops.data, 3,
+		1, 5, 0, 0, 0, 0, 0, 0, unsafe { nil }) == 1
+	// The 1px Gaussian contributes 41 red and 25 blue at the origin.
+	// The green shadow uses their combined alpha and sits behind them.
+	for sample in [[5, 41, 30, 25, 95], [6, 25, 55, 15, 95]] {
+		p := (sample[0] * 11 + 5) * 4
+		for c in 0 .. 4 {
+			assert math.abs(int(dst[p + c]) - sample[c + 1]) <= 1, 'row=${sample[0]} channel=${c} value=${dst[p + c]}'
+		}
+	}
 }

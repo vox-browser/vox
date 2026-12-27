@@ -436,3 +436,36 @@ fn test_chromium_second_shadow_includes_the_first_shadow_in_its_mask() {
 		}
 	}
 }
+
+fn test_chromium_blur_before_between_and_after_two_shadows() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	for blur in 0 .. 3 {
+		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_spatial_css_filter_layer(16, 16)
+		// With separated copies, all three orders have the same coverage
+		// at their centers. The bottom right copy needs both shadows.
+		for i in 0 .. 3 {
+			if i == blur {
+				C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+			} else if i < 1 || (i == 1 && blur == 0) {
+				C.native_add_css_filter_operation(1, 0, 7, 0, gg.rgba(0, 255, 0, 255))
+			} else {
+				C.native_add_css_filter_operation(1, 7, 0, 0, gg.rgba(0, 0, 255, 255))
+			}
+		}
+		C.native_draw_rounded_rect_srgb(2, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
+		assert C.native_try_end_chromium_blur(0, 0, 0, 0, 0, 0) == 1
+		assert C.vox_test_end_filtered_shape(target) == 1
+		for sample in [[3, 3, 0], [10, 3, 2], [3, 10, 1], [10, 10, 1]] {
+			p := (sample[1] * 16 + sample[0]) * 4
+			for c in 0 .. 3 {
+				expected := if c == sample[2] { 255 } else { 56 }
+				assert math.abs(int(pixels[p + c]) - expected) <= 1, 'blur=${blur} channel=${c} value=${pixels[p + c]}'
+			}
+		}
+	}
+}

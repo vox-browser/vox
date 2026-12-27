@@ -27,45 +27,6 @@ fn shadow_tint(op &C.NativeCSSFilterOperation) [20]f32 {
 		0, 0, 0, 0, op.blue, 0, 0, 0, op.alpha, 0]!
 }
 
-// CSS drop-shadow paints two copies of its input. The translated copy
-// gets an additional blur and a constant color masked by its final alpha.
-// Merge them on transparent pixels before drawing onto the document.
-fn draw_blur_shadow(src &u8, pitch i32, dst &u8, width i32, height i32,
-	operations &C.NativeCSSFilterOperation, count i32, scale f32, pad i32,
-	first_x i32, first_y i32, tile_width i32, tile_height i32, columns i32, rows i32) i32 {
-	extra := document_shadow_padding(operations, scale)
-	if extra < 0 || extra >= pad || count < 2 { return 0 }
-	work := platform.begin_thread_scratch('CSS drop shadow')
-	defer { work.finish() }
-	op := unsafe { operations[0] }
-	dx, dy := shadow_device_offset(operations, scale)
-	stride := width * 4
-	unsafe { vmemset(dst, 0, int(height) * stride) }
-	if op.alpha > 0 {
-		// Replace the straight RGB channels and scale the sample's alpha.
-		tint := shadow_tint(operations)
-		inset := math.max(math.abs(dx), math.abs(dy))
-		x, y := inset + dx, inset + dy
-		shadow := unsafe { dst + y * stride + x * 4 }
-		mut chain := []C.NativeCSSFilterOperation{cap: int(count)}
-		if op.third > 0 {
-			chain << C.NativeCSSFilterOperation{kind: 0, first: op.third}
-		}
-		for i in 1 .. int(count) {
-			chain << unsafe { operations[i] }
-		}
-		if draw_blur_tiles(src, pitch, shadow, width - 2 * inset,
-			height - 2 * inset, 0, chain.data, i32(chain.len), scale, pad - inset,
-			first_x + x, first_y + y, tile_width, tile_height, columns, rows, shadow, stride, tint) == 0 {
-			return 0
-		}
-	}
-	foreground := unsafe { dst + extra * stride + extra * 4 }
-	return draw_blur_tiles(src, pitch, foreground, width - 2 * extra, height - 2 * extra,
-		0, unsafe { operations + 1 }, count - 1, scale, pad - extra, first_x + extra, first_y + extra,
-		tile_width, tile_height, columns, rows, foreground, stride, none)
-}
-
 struct BlurBounds {
 	left   int
 	top    int
@@ -74,11 +35,21 @@ struct BlurBounds {
 }
 
 fn (a BlurBounds) combine(b BlurBounds) BlurBounds {
+	if a.left == a.right { return b }
+	if b.left == b.right { return a }
 	return BlurBounds{math.min(a.left, b.left), math.min(a.top, b.top),
 		math.max(a.right, b.right), math.max(a.bottom, b.bottom)}
 }
 
-struct ShadowTile {
+fn (a BlurBounds) expand(radius int) BlurBounds {
+	return BlurBounds{a.left - radius, a.top - radius, a.right + radius, a.bottom + radius}
+}
+
+fn (a BlurBounds) offset(dx int, dy int) BlurBounds {
+	return BlurBounds{a.left + dx, a.top + dy, a.right + dx, a.bottom + dy}
+}
+
+struct FilterTile {
 	width      i32
 	height     i32
 	sx         int
@@ -86,10 +57,10 @@ struct ShadowTile {
 	source     BlurBounds
 	count      int
 	scale      f32
-	wide_inner int
+	split_input int
 }
 
-fn (tile ShadowTile) draw(pixels &u8, operations &C.NativeCSSFilterOperation, index int,
+fn (tile FilterTile) draw(pixels &u8, operations &C.NativeCSSFilterOperation, index int,
 	wanted BlurBounds) ?BlurBounds {
 	if index == tile.count { return tile.source }
 	op := unsafe { operations + index }
@@ -97,29 +68,68 @@ fn (tile ShadowTile) draw(pixels &u8, operations &C.NativeCSSFilterOperation, in
 	// reads an extra texel) and then through the shadow's blur kernel.
 	dx, dy := shadow_device_offset(op, tile.scale)
 	reach := int(math.ceil(f64(3 * (op.third * tile.scale)))) + 1
-	request := BlurBounds{wanted.left - dx - reach, wanted.top - dy - reach,
-		wanted.right - dx + reach, wanted.bottom - dy + reach}
+	request := wanted.offset(-dx, -dy).expand(reach)
 	mut next := index + 1
 	for next < tile.count && unsafe { operations[next].kind } != 1 {
+		if unsafe { operations[next].kind } == 0 {
+			return tile.blurred_shadow(pixels, operations, index, wanted)
+		}
 		next++
 	}
 	// A wide inner blur centers its sampling grid on the requested input.
 	// The foreground and the translated mask can land on different grids.
 	// Full-resolution inputs can share one evaluation of their union.
-	if index < tile.wide_inner {
+	if index < tile.split_input {
 		work := platform.begin_thread_scratch('CSS shadow input')
 		defer { work.finish() }
-		mut copy := []u8{len: int(tile.width) * tile.height * 4}
-		unsafe { vmemcpy(copy.data, pixels, copy.len) }
-		mask_ink := tile.draw(copy.data, operations, next, request)?
+		mask := []u8{len: int(tile.width) * tile.height * 4}
+		unsafe { vmemcpy(mask.data, pixels, mask.len) }
+		mask_ink := tile.draw(mask.data, operations, next, request)?
 		foreground := tile.draw(pixels, operations, next, wanted)?
-		return tile.merge(pixels, copy.data, foreground, mask_ink, request, op, next - index - 1)
+		return tile.merge(pixels, mask.data, foreground, mask_ink, request, op, next - index - 1)
 	}
 	ink := tile.draw(pixels, operations, next, wanted.combine(request))?
 	return tile.merge(pixels, pixels, ink, ink, request, op, next - index - 1)
 }
 
-fn (tile ShadowTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink BlurBounds,
+// A blurred input needs two resolves. Append the shadow kernel to the mask's
+// blur chain, then composite the original foreground over the translated mask.
+// Both branches stay on their own sampling grids until their final resolve.
+fn (tile FilterTile) blurred_shadow(pixels &u8, operations &C.NativeCSSFilterOperation,
+	index int, wanted BlurBounds) ?BlurBounds {
+	work := platform.begin_thread_scratch('CSS blurred shadow')
+	defer { work.finish() }
+	op := unsafe { operations + index }
+	dx, dy := shadow_device_offset(op, tile.scale)
+	stride := tile.width * 4
+	shadow := []u8{len: int(stride) * tile.height}
+	mask := []u8{len: shadow.len}
+	unsafe { vmemcpy(mask.data, pixels, mask.len) }
+	// Keep the original indices so the split point for inner shadows
+	// stays valid. A sharp shadow needs only the tint.
+	mut chain := []C.NativeCSSFilterOperation{len: tile.count}
+	chain[index] = C.NativeCSSFilterOperation{kind: 0, first: op.third}
+	for i in index + 1 .. tile.count {
+		chain[i] = unsafe { operations[i] }
+	}
+	start := if op.third > 0 { index } else { index + 1 }
+	request := wanted.offset(-dx, -dy).expand(1)
+	ink := tile.apply(mask.data, chain.data, start, request, 0, shadow.data, stride, shadow_tint(op))?
+	left := math.max(0, int(dx))
+	right := math.min(int(tile.width), int(tile.width + dx))
+	if right > left {
+		for row in math.max(0, int(dy)) .. math.min(int(tile.height), int(tile.height + dy)) {
+			unsafe {
+				vmemcpy(&shadow[row * stride + left * 4],
+					&mask[(row - dy) * stride + (left - dx) * 4], (right - left) * 4)
+			}
+		}
+	}
+	foreground := tile.apply(pixels, operations, index + 1, wanted, 0, shadow.data, stride, none)?
+	return foreground.combine(ink.offset(dx, dy))
+}
+
+fn (tile FilterTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink BlurBounds,
 	request BlurBounds, op &C.NativeCSSFilterOperation, input_count int) ?BlurBounds {
 	width, height := tile.width, tile.height
 	sx, sy := tile.sx, tile.sy
@@ -151,13 +161,14 @@ fn (tile ShadowTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink Blu
 	filter := cpuraster.ColorFilter{filters: filters}
 	mut shadow := []u8{len: int(width) * height * 4}
 	if sigma > 0 {
-		mut mask := input
-		if opacity != 1 {
+		mask := if opacity == 1 {
+			input
+		} else {
 			mut coverage := []u8{len: shadow.len}
 			for p := 3; p < coverage.len; p += 4 {
 				coverage[p] = u8(unsafe { input[p] } * opacity + .5)
 			}
-			mask = coverage.data
+			unsafe { &u8(coverage.data) }
 		}
 		if ggshape.document_color_blur(mask, width, height, width * 4, shadow.data, sigma,
 			i32(left - sx), i32(top - sy), i32(right - left), i32(bottom - top),
