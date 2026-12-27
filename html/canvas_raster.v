@@ -312,7 +312,7 @@ fn (mut context OffscreenCanvasRenderingContext2D) paint_canvas_glyph_run(run &p
 }
 
 // LibGfx SkiaUtils.cpp: CSS filter matrices, including each source clamp policy.
-fn canvas_filter_spec(function CanvasFilterFunction) cpuraster.CanvasFilterSpec {
+pub fn canvas_filter_spec(function CanvasFilterFunction) cpuraster.CanvasFilterSpec {
 	if function.kind == .blur { return cpuraster.CanvasFilterSpec{ kind: 0, radius: function.amount } }
 	if function.kind == .drop_shadow {
 		color := function.color

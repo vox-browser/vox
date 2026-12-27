@@ -2714,19 +2714,9 @@ static CGFloat native_svg_mask_backing_scale(void) {
 }
 
 #define NATIVE_CSS_FILTER_MAX_DEPTH 64
+#include "native/include/native_css_filter_operation.h"
 #include "native/include/native_sparse_bitmap_context_darwin.h"
 #include "native/include/native_sparse_opacity_ink_darwin.h"
-
-typedef struct {
-	int kind;
-	float first;
-	float second;
-	float third;
-	float red;
-	float green;
-	float blue;
-	float alpha;
-} NativeCSSFilterOperation;
 
 typedef struct {
 	int kind;
@@ -3133,19 +3123,30 @@ void native_end_css_filter_layer(void);
 extern int32_t vox_document_color_blur(uint8_t *, int32_t, int32_t, int32_t, uint8_t *, float,
 	int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 
-// Only consume an isolated, pixel-aligned CSS blur after its independent
+extern int32_t vox_apply_blur_colors(uint8_t *, int32_t, int32_t, int32_t,
+	NativeCSSFilterOperation *, int32_t);
+
+// Only consume a pixel-aligned CSS blur chain after its independent
 // output image is ready. Core Image can retry from the untouched layer.
 int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32_t rows) {
 	if (native_css_filter_overflow_depth || native_css_filter_stack_depth <= 0) return 0;
 	NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
-	if (!layer->active || layer->operation_count != 1 || layer->operations[0].kind != 0
+	if (!layer->active || !layer->operations || !layer->operation_count || layer->operation_count > 16
 		|| layer->graph_node_count || layer->backdrop_clip || layer->sparse_input_pixels
 		|| layer->gradient_blur_recording || layer->svg_filter_recording
 		|| layer->borrows_fresh_frame || layer->copies_to_fresh_frame
 		|| !layer->destination || !layer->context || layer->context != NSGraphicsContext.currentContext.CGContext)
 		return 0;
 	CGFloat scale = layer->scale;
-	float sigma = layer->operations[0].first * scale;
+	// Operations wrap their inputs, so the last entry runs first.
+	size_t blur = layer->operation_count;
+	for (size_t i = 0; i < layer->operation_count; ++i) {
+		int kind = layer->operations[i].kind;
+		if (kind == 0 && blur == layer->operation_count) blur = i;
+		else if (kind != 2 && kind != 3) return 0;
+	}
+	if (blur == layer->operation_count) return 0;
+	float sigma = layer->operations[blur].first * scale;
 	if (!(sigma >= 0.03f && sigma <= 64) || !(scale >= 1 && scale == floor(scale))) return 0;
 	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
 	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
@@ -3182,9 +3183,28 @@ int32_t native_try_end_chromium_blur(double origin_y, int32_t tile_height, int32
 	CFMutableDataRef data = CFDataCreateMutable(NULL, w * h * 4);
 	if (!data) return 0;
 	CFDataSetLength(data, w * h * 4);
-	int drawn = vox_document_color_blur(pixels + top * pitch + left * 4, w, h, (int)pitch,
-		CFDataGetMutableBytePtr(data), sigma, ink_x - left, ink_y - top, ink_width, ink_height,
-		(int32_t)round(top - origin_y * scale), tile_height, rows);
+	uint8_t *source = pixels + top * pitch + left * 4;
+	uint8_t *output = CFDataGetMutableBytePtr(data);
+	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
+	int before = (int)(layer->operation_count - blur - 1);
+	uint8_t *copy = NULL;
+	if (before) {
+		// Color filters preserve transparent black. Only the cropped input
+		// needs a writable copy, and the fallback retains the original rows.
+		copy = malloc(w * h * 4);
+		if (!copy) { CFRelease(data); return 0; }
+		for (int y = 0; y < h; ++y)
+			memcpy(copy + y * w * 4, source + y * pitch, w * 4);
+		source = copy;
+		pitch = w * 4;
+	}
+	int drawn = (!before || vox_apply_blur_colors(source, w, h, bgra,
+			layer->operations + blur + 1, before))
+		&& vox_document_color_blur(source, w, h, (int)pitch, output, sigma,
+			ink_x - left, ink_y - top, ink_width, ink_height,
+			(int32_t)round(top - origin_y * scale), tile_height, rows)
+		&& (!blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
+	free(copy);
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;
 	CFRelease(data);
 	CGImageRef image = provider ? CGImageCreate(w, h, 8, 32, w * 4, color, info,

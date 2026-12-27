@@ -2,6 +2,7 @@
 module main
 
 import gg
+import math
 import os
 import painting
 
@@ -90,7 +91,7 @@ fn test_css_filter_preserves_rounded_border_coverage_and_applies_opacity_once() 
 fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 	env := filtered_shape_test_scale()
 	defer { env.restore() }
-	for combined in [false, true] {
+	for operations in 1 .. 4 {
 		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
 		target := C.vox_test_begin_filtered_shape(pixels.data)
 		assert target != unsafe { nil }
@@ -98,12 +99,16 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 		C.native_add_css_filter_operation(2, .5, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
 		C.native_begin_spatial_css_filter_layer(16, 16)
 		C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
-		if combined {
+		if operations >= 2 {
 			C.native_add_css_filter_operation(2, 1, f32(int(painting.ColorFilterType.brightness)), 0, gg.Color{})
+		}
+		if operations == 3 {
+			// Two spatial filters must leave the complete chain for Core Image.
+			C.native_add_css_filter_operation(0, .1, 0, 0, gg.Color{})
 		}
 		C.native_draw_rounded_rect_srgb(4, 2, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
 			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
-		if combined {
+		if operations == 3 {
 			assert C.native_try_end_chromium_blur(0, 0, 0) == 0
 			C.native_end_css_filter_layer()
 		} else {
@@ -116,7 +121,7 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 		assert pixels[center] == 255
 		assert pixels[center + 1] >= 126 && pixels[center + 1] <= 131
 		assert pixels[(15 * 16 + 6) * 4 + 1] == 255
-		if !combined {
+		if operations < 3 {
 			// The cropped image retains its original offset. The outer layer
 			// halves the blurred edge's 179/255 coverage exactly once.
 			edge := (5 * 16 + 4) * 4
@@ -150,4 +155,61 @@ fn test_chromium_wide_blur_uses_ink_bounds_when_the_canvas_crops_the_filter() {
 			assert pixels[p + 1] in [u8(231), 232, 233]
 		}
 	}
+}
+
+fn test_chromium_blur_chains_follow_css_order_and_clamp_before_mixing_colors() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	// From Chromium, one pixel to the left of a red/blue split. Brightness
+	// applied first clamps each primary. Applied last, it doubles the mix.
+	expected := [[179, 0, 76], [255, 0, 152], [165, 255, 217], [146, 191, 172]]
+	brightness := f32(int(painting.ColorFilterType.brightness))
+	invert := f32(int(painting.ColorFilterType.invert))
+	opacity := f32(int(painting.ColorFilterType.opacity))
+	for index, rgb in expected {
+		mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_css_filter_layer(16, 16)
+		// GfxFilter lists the outermost operation first.
+		if index == 1 {
+			C.native_add_css_filter_operation(2, 2, brightness, 0, gg.Color{})
+		} else if index == 2 {
+			C.native_add_css_filter_operation(2, 1, invert, 0, gg.Color{})
+		} else if index == 3 {
+			C.native_add_css_filter_operation(2, .5, opacity, 0, gg.Color{})
+			C.native_add_css_filter_operation(2, .5, brightness, 0, gg.Color{})
+			C.native_add_css_filter_operation(2, 1, invert, 0, gg.Color{})
+		}
+		C.native_add_css_filter_operation(0, 1, 0, 0, gg.Color{})
+		if index in [0, 2] {
+			C.native_add_css_filter_operation(2, if index == 0 { f32(2) } else { f32(.5) },
+				brightness, 0, gg.Color{})
+		}
+		for i, color in [gg.rgba(255, 0, 0, 255), gg.rgba(0, 0, 255, 255)] {
+			C.native_draw_rounded_rect_srgb(f32(i * 8), 0, 8, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, color, 1, 0, 1)
+		}
+		assert C.native_try_end_chromium_blur(0, 0, 0) == 1
+		assert C.vox_test_end_filtered_shape(target) == 1
+		for c, value in rgb {
+			actual := int(pixels[(8 * 16 + 7) * 4 + c])
+			assert math.abs(actual - value) <= 1, 'case=${index} channel=${c} actual=${actual}'
+		}
+	}
+}
+
+fn test_blur_color_filters_preserve_bgra_and_reject_invalid_chains_before_writing() {
+	gray := C.NativeCSSFilterOperation{
+		kind: 2
+		first: 1
+		second: f32(int(painting.ColorFilterType.grayscale))
+	}
+	// Premultiplied half-opaque red and transparent black in BGRA.
+	mut pixels := [u8(0), 0, 128, 128, 0, 0, 0, 0]
+	invalid := [C.NativeCSSFilterOperation{kind: 1}, gray]
+	assert apply_blur_colors(pixels.data, 2, 1, 1, invalid.data, 2) == 0
+	assert pixels == [u8(0), 0, 128, 128, 0, 0, 0, 0]
+	assert apply_blur_colors(pixels.data, 2, 1, 1, &gray, 1) == 1
+	assert pixels == [u8(27), 27, 27, 128, 0, 0, 0, 0]
 }
