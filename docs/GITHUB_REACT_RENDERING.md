@@ -8412,3 +8412,98 @@ uses-this-from-environment annotation on the classes.js Animal constructor.
 Smoke passed 8/11 with inline-node, ordered-list and text-decorations
 still failing (exit and guard 1). Local receipts are in
 `docs/performance/github-libjs-20261228-0757.json`.
+
+### Direct whitespace scans on 28 December 2026
+
+An inline-run diagnostic reached 13,000 runs. Both the chunk and
+discarded-indentation checks copied their input with V string.bytes().
+`6636d350b` tested direct byte iteration against that copy. In the
+production probe, 34,340 nonempty scans avoided temporary arrays
+(152,047 bytes of payload, 16,098 indentation checks). The control
+made 35,302 copies totaling 156,091 bytes. Separate diagnostics with
+`VOX_TRACE_WHITESPACE_SCAN=1` recorded LibJS generations 1106 and 1127,
+persistent cache enabled, no native hits and no JavaScriptCore context.
+The leased build at dirty head `27bc523bf` included the experiment
+(inputs `f145cbf739027c35`, executable `cfcf39965502976d`, 33 parallel
+production C units).
+
+`measure_load_parallelism.py --js-engine libjs --windowed --repeat 7
+--control-env VOX_DIRECT_WHITESPACE_SCAN=0` alternated fresh launches
+through hydrated document PNG. At 2× without extra settle, direct
+iteration won three pairs. Medians were 3274 vs 3265 ms and
+28,752,347,541 vs 28,730,827,112 instructions.
+
+| Whitespace scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 3305, 3352, 3283, 3262, 3243, 3274, 3183 | 28781338738, 28765441103, 28752347541, 28492220376, 28692296806, 28765964609, 28413156913 |
+| Control | 3292, 3427, 3226, 3216, 3265, 3171, 3334 | 28730827112, 29515338206, 28438607717, 28610903620, 28747752853, 28684104882, 28747203247 |
+
+At 1× with one second settle it won four pairs. Medians were 4331
+vs 4261 ms and 28,745,885,261 vs 28,603,330,731 instructions.
+All 28 captures matched within scale. Load ranged from approximately
+87 to 115 on 18 CPUs. Both elapsed medians regressed. The final
+implementation in `1ff6b255a` keeps allocation-free iteration with
+the two original predicates and removes the shared branch, environment
+switch and diagnostics. No page speedup is established.
+
+| Whitespace scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 4419, 4331, 4344, 4179, 4332, 4222, 4155 | 29865195828, 29698504204, 30018306592, 28452271608, 28745885261, 28597789418, 28270940861 |
+| Control | 4926, 4650, 4336, 4261, 4211, 4256, 4148 | 28703171778, 28482393593, 28639293321, 28480555148, 28603330731, 28615333715, 28510051683 |
+
+Browser comparisons used `github_hydrated_render.py --vox-js-engine
+libjs --repeat 7` with Brave 159.1.101.67 (`d69e1b728d5b6412`,
+framework `ebc3bdf41591312c`), original-origin replay
+`d420582bd13144bc`, enabled scripts, fresh private profiles and HTTP
+caches, retained OS caches and one second settle. Executable, library,
+fixture and tool hashes were checked. Alternating launches included
+startup, window setup and encoded 1024×768 1× document PNG through
+audit and teardown on Vox and CDP delivery on Brave. Observed
+process-tree instructions are lower bounds excluding GPU and external
+services.
+
+The experimental build lost all pairs. Medians were 4364 vs 2981 ms
+and 27,883,093,762 vs 19,550,006,563 instructions, worst observed
+ratio 1.598. Load ranged from 86.9 to 100.9. Vox missed its reference
+by 67,316 pixels throughout and Brave by 76,880–76,909. Live GitHub
+ran LibJS generation 1030 with 75 modules, 36 rows and 54 commit links.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4268, 6815, 6658, 4359, 4364, 4268, 4432 | 27892441255, 30823372519, 29024308491, 27771164356, 27883093762, 27748382583, 27778631958 | 0, 0, 1, 1, 0, 1, 0 |
+| Brave | 2805, 3050, 3358, 3134, 2800, 2981, 2785 | 19767129081, 19798161618, 19620652842, 19400208543, 19284888863, 19369451344, 19550006563 | 3, 4, 3, 3, 3, 3, 2 |
+
+The final shared production build included `1ff6b255a` at dirty head
+`f0c792471` (inputs `61acf9cb38ad65b9`, executable `0379cdb274d66bec`,
+33 parallel C units). It also included unrelated changes including
+Metal blur interpolation. The two builds cannot isolate the cleanup.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4476, 4401, 4254, 4240, 4171, 4485, 4289 | 27776663071, 27723703083, 27714759734, 27780675235, 27658581261, 27816031140, 27697914845 | 0, 0, 1, 1, 1, 1, 1 |
+| Brave | 3144, 2779, 3003, 2673, 2864, 2991, 4142 | 20232143553, 19607200757, 19852094214, 19202699097, 19486002464, 19535553680, 19623479301 | 3, 2, 3, 2, 2, 3, 1 |
+
+Vox lost all seven final pairs. Medians were 4289 vs 2991 ms and
+27,723,703,083 vs 19,607,200,757 instructions. Worst observed ratio
+was 1.449. Load ranged from 126.8 to 147.1. Vox missed its reference
+(`b0d22ce1f8ab25c9`) by 67,316 pixels throughout and Brave
+(`803c35a688c539cd`) by 76,880–76,889. All content audits passed.
+Neither cohort qualifies. Browser exits were zero, comparison drivers
+1, Vox A/B drivers and enclosing guards 0. Final live LibJS generation
+991 loaded 75 modules, 36 rows, 54 commit links, README and latest
+commit. Both live checks exited zero without JavaScriptCore context,
+native errors or native cache hits.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache`. Both settings passed
+`layout/text_node_chunks_test.v` with default GC and `-gc none`.
+`layout/inline_measurement_layout_test.v` initially failed compilation
+on three unchecked map reads (exit 1). `07287f634` added explicit
+missing-entry failures. Both settings passed with default GC.
+Both suites passed again after cleanup under default GC. Successful
+compiler, runtime and guard exits were zero with 3 GiB runtime limits.
+On the experimental binary `compare_screenshots.sh` passed ten SVG
+checks (exit and guard 0). Smoke passed 8/11 with inline-node,
+ordered-list and text-decorations still failing (exit and guard 1).
+Local receipts are `docs/performance/github-libjs-20261228-0818.json`
+and `docs/performance/github-libjs-20261228-0818-clean.json`.
