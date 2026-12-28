@@ -12,6 +12,8 @@ fn test_fresh_subtree_decisions_survive_geometry_workspace_retirement_and_growth
 	owner := document.native_storage()
 	mut allocations := document.enter_native_storage()
 	mut state := LayoutState.new()
+	// A previous pass enables the decision index even when every lookup misses.
+	state.subtree_reuse_source_ = LayoutState.new()
 	mut nodes := []&NodeWithStyle{}
 	for index in 0 .. 128 {
 		mut node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
@@ -162,4 +164,24 @@ fn test_native_layout_pass_slots_and_maps_retire_on_relayout_and_navigation() {
 	document.destroy_a_document_and_its_descendants()
 	document.finalize()
 	document.release_native_storage()
+}
+
+fn test_fresh_pass_keeps_relayout_records_without_reuse_decisions() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut state := LayoutState.new()
+	mut node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
+	node.set_layout_index(7)
+	mut values := state.get_mutable(node)
+	values.set_content_width(CSSPixels.new(160))
+	space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(160)),
+		AvailableSize.make_indefinite())
+	box := unsafe { &Node(node) }
+	_ = layout_inside_independent_formatting_context_with_mode(mut state, box, mut values,
+		.normal, space)
+	assert state.subtree_layout_decisions_.len == if skip_fresh_layout_decisions { 0 } else { 1 }
+	assert !state.in_reused_subtree(box, true)
+	record := state.relayout_records_[7] or { panic('missing first-pass record') }
+	assert voidptr(record.node) == voidptr(box)
+	assert record.space == space
 }

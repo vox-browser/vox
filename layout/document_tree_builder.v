@@ -1102,6 +1102,9 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	coordinates.finish()
 	// Decisions are geometry-workspace data; later passes keep the records,
 	// not the traversal map backed by this pass's scratch arena.
+	if incremental_layout_diagnostics && state.subtree_reuse_source_ == unsafe { nil } {
+		eprintln('VOX_FRESH_LAYOUT decisions=${state.subtree_layout_decisions_.len} records=${state.relayout_records_.len}')
+	}
 	state.subtree_layout_decisions_ = map[u64]SubtreeLayoutDecision{}
 	ascii_shapes.finish()
 	geometry_scratch.finish()

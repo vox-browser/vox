@@ -26,6 +26,7 @@ import os
 // subtree reuse). text_control_relayout.v is the special case for edits inside
 // text controls, which are measured by their parents.
 const disable_incremental_layout = os.getenv('VOX_DISABLE_INCREMENTAL_LAYOUT') != ''
+const skip_fresh_layout_decisions = os.getenv('VOX_SKIP_FRESH_LAYOUT_DECISIONS') != '0'
 const incremental_layout_diagnostics = os.getenv('VOX_INCREMENTAL_LAYOUT_DIAGNOSTICS') != ''
 // Also runs the complete pass and reports any geometry difference (testing).
 const verify_incremental_layout = os.getenv('VOX_VERIFY_INCREMENTAL_LAYOUT') != ''

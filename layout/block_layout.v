@@ -466,21 +466,29 @@ fn layout_inside_independent_formatting_context_with_mode(mut state LayoutState,
 	if records_relayout_root {
 		answer_candidate := take_first_call_answer_candidate(mut state, box)
 		note_repeated_relayout_root(mut state, box, box_state, available_space)
-		if reused := reuse_committed_subtree_layout(mut state, box, mut box_state, available_space) {
-			return reused
-		}
-		// first_call_answer.v: a flex item's automatic-height call.
-		if answer_candidate {
-			if answered := answer_first_call_from_first_record(mut state, box, mut box_state,
-				available_space) {
-				return answered
+		// A pass without a reuse source cannot restore an ancestor. The
+		// default decision is already fresh. Still record geometry below
+		// so the next pass can reuse it.
+		if skip_fresh_layout_decisions && state.subtree_reuse_source_ == unsafe { nil }
+			&& state.subtree_layout_decisions_.len == 0 {
+			if incremental_layout_diagnostics { incremental_layout_fresh_counts[0]++ }
+		} else {
+			if reused := reuse_committed_subtree_layout(mut state, box, mut box_state, available_space) {
+				return reused
 			}
+			// first_call_answer.v: a flex item's automatic-height call.
+			if answer_candidate {
+				if answered := answer_first_call_from_first_record(mut state, box, mut box_state,
+					available_space) {
+					return answered
+				}
+			}
+			// The index is shared by all contexts in this pass. Its first allocation
+			// and later growth must outlive each context's geometry workspace.
+			mut retained := retain_geometry_allocations()
+			state.subtree_layout_decisions_[u64(voidptr(box))] = .fresh
+			retained.finish()
 		}
-		// The index is shared by all contexts in this pass. Its first allocation
-		// and later growth must outlive each context's geometry workspace.
-		mut retained := retain_geometry_allocations()
-		state.subtree_layout_decisions_[u64(voidptr(box))] = .fresh
-		retained.finish()
 	}
 	mut relayout_record := empty_relayout_record
 	if records_relayout_root {

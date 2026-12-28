@@ -894,8 +894,10 @@ fn layout_absolutely_positioned_subtree_in(mut state LayoutState, root &Node, re
 			}
 		}
 	}
-	if decision := state.subtree_layout_decisions_[u64(voidptr(root))] {
-		below = if decision == .reused { ?&Node(root) } else { ?&Node(none) }
+	if state.subtree_layout_decisions_.len != 0 {
+		if decision := state.subtree_layout_decisions_[u64(voidptr(root))] {
+			below = if decision == .reused { ?&Node(root) } else { ?&Node(none) }
+		}
 	}
 	if below == none {
 		align_block_contents(mut state, root)
