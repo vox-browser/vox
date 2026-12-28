@@ -51,7 +51,7 @@ fn test_short_lookup_keys_preserve_selector_errors_coercion_and_live_registries(
 		tag := libjs.Value.from_string(vm.create_string_from_str('x-absent-tag'))
 		assert short_tag_query(tag, document.as_node(), false) == ?bool(false)
 	}
-	for spelling in ['1bad', '-1', '', 'x[', 'x.y', 'x-é', 'x'.repeat(64)] {
+	for spelling in ['1bad', '-1', '', 'x[', 'x.y', 'x-é', 'x'.repeat(128)] {
 		key := libjs.Value.from_string(vm.create_string_from_str(spelling))
 		assert short_tag_query(key, document.as_node(), false) == none, spelling
 	}
@@ -90,4 +90,25 @@ fn test_short_attribute_queries_only_rule_out_absent_subjects() {
 			assert short_tag_query(key, document.as_node(), false) == ?bool(false)
 		}
 	}
+}
+
+fn test_extended_tag_queries_validate_the_whole_attribute_suffix() {
+	mut document := html.parse_document('<!doctype html><main></main>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	for length in [63, 64, 127, 128] {
+		text := 'missing[data="' + 'a'.repeat(length - 16) + '"]'
+		assert text.len == length
+		key := libjs.Value.from_string(vm.create_string_from_str(text))
+		result := short_tag_query(key, document.as_node(), false)
+		if owned_lookup_keys || !short_attribute_queries || length >= 128
+			|| (!extended_selector_keys && length >= 64) {
+			assert result == none
+		} else if !dom.retain_unpruned_tag_queries {
+			assert result == ?bool(false)
+		}
+	}
+	assert selector_eval(mut vm, 'var m=document.querySelector("main"),q=\'missing[data="\'+"a".repeat(80)+\'"]\';m.matches(q+",main")&&document.querySelector(q+",main")===m')!.as_bool()
 }

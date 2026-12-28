@@ -37,7 +37,10 @@ fn (text Utf16String) retained_ascii_bytes() ?[]u8 {
 // must discard the partial prefix and use str() for the full conversion.
 // Return the byte length excluding the terminator, or -1 on failure.
 @[direct_array_access]
-pub fn (text Utf16String) copy_short_ascii(mut destination [64]u8) int {
+pub fn (text Utf16String) copy_short_ascii[T](mut destination T) int {
+	$if T !is [64]u8 && T !is [128]u8 {
+		$compile_error('Expected a fixed short ASCII lookup buffer')
+	}
 	if text.count >= destination.len { return -1 }
 	units := text.as_slice()
 	for i in 0 .. text.count {

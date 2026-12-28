@@ -92,3 +92,12 @@ fn test_copy_short_ascii_checks_current_units_and_destination_capacity() {
 	assert utf16_string_from_code_units([u16(0xd800)]).copy_short_ascii(mut buffer) == -1
 	assert utf16_string_from_ascii_without_validation([u8(0xff)]).copy_short_ascii(mut buffer) == -1
 }
+
+fn test_extended_ascii_lookup_copy_bounds() {
+	mut buffer := [128]u8{}
+	assert utf16_string('x'.repeat(127)).copy_short_ascii(mut buffer) == 127
+	assert buffer[126] == `x` && buffer[127] == 0
+	assert utf16_string('a'.repeat(128)).copy_short_ascii(mut buffer) == -1
+	assert buffer[0] == `x`
+	assert utf16_string('a'.repeat(90) + 'é').copy_short_ascii(mut buffer) == -1
+}

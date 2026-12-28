@@ -6,6 +6,7 @@ import libjs
 import os
 
 const owned_lookup_keys = os.getenv('VOX_LIBJS_OWNED_DOM_KEYS') == '1'
+const extended_selector_keys = os.getenv('VOX_LIBJS_EXTENDED_SELECTOR_KEYS') != '0'
 const short_attribute_queries = os.getenv('VOX_LIBJS_SHORT_ATTRIBUTE_QUERIES') != '0'
 const trace_short_lookups = os.getenv('VOX_LIBJS_TRACE_SHORT_LOOKUPS') == '1'
 
@@ -35,8 +36,10 @@ fn simple_attribute_suffix(s string) bool {
 @[direct_array_access]
 fn short_tag_query(value libjs.Value, root &dom.Node, match_self bool) ?bool {
 	if owned_lookup_keys || !value.is_string() { return none }
-	mut buffer := [64]u8{}
-	length := value.as_string().utf16.copy_short_ascii(mut buffer)
+	text := value.as_string()
+	if !extended_selector_keys && text.length_in_utf16_code_units() >= 64 { return none }
+	mut buffer := [128]u8{}
+	length := text.utf16.copy_short_ascii(mut buffer)
 	if length <= 0 { return none }
 	// This subset is always a single unqualified type selector. Lowercase
 	// ASCII compares exactly in both HTML and XML. Leave escapes, namespace
@@ -58,7 +61,10 @@ fn short_tag_query(value libjs.Value, root &dom.Node, match_self bool) ?bool {
 		element := root.as_element() or { return none }
 		if tag_length != length {
 			if element.local_name() == tag { return none }
-			if trace_short_lookups { eprintln('VOX_SHORT_LOOKUP attribute_matches') }
+			if trace_short_lookups {
+				if length >= 64 { eprintln('VOX_SHORT_LOOKUP extended_attribute_matches') }
+				else { eprintln('VOX_SHORT_LOOKUP attribute_matches') }
+			}
 			return false
 		}
 		if trace_short_lookups { eprintln('VOX_SHORT_LOOKUP matches') }
@@ -72,7 +78,8 @@ fn short_tag_query(value libjs.Value, root &dom.Node, match_self bool) ?bool {
 			|| root.document().has_seen_element_local_name(tag) { return none }
 	}
 	if trace_short_lookups {
-		if tag_length != length { eprintln('VOX_SHORT_LOOKUP attribute_querySelector') }
+		if length >= 64 { eprintln('VOX_SHORT_LOOKUP extended_querySelector') }
+		else if tag_length != length { eprintln('VOX_SHORT_LOOKUP attribute_querySelector') }
 		else { eprintln('VOX_SHORT_LOOKUP querySelector') }
 	}
 	return false
