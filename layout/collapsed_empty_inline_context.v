@@ -13,7 +13,17 @@ fn inline_context_has_only_discarded_text(containing_block &BlockContainer) bool
 		if text.produces_line_box_fragment_when_empty_ || text.retains_empty_generated_fragment_
 			|| text.is_empty_editable_
 			|| text.Node.computed_values().white_space_collapse() != .collapse { return false }
-		if !only_whitespace_bytes(text.text_for_rendering(), true) { return false }
+		if !only_discarded_whitespace(text.text_for_rendering()) { return false }
+	}
+	return true
+}
+
+// Unlike chunk classification, an empty run qualifies but form feed and
+// vertical tab must still reach inline layout.
+@[inline]
+fn only_discarded_whitespace(text string) bool {
+	for byte in text {
+		if byte !in [u8(0x09), 0x0a, 0x0d, 0x20] { return false }
 	}
 	return true
 }

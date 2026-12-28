@@ -284,14 +284,14 @@ fn test_common_latin_punctuation_uses_code_point_boundaries() {
 
 fn test_chunk_whitespace_and_discarded_indentation_have_distinct_byte_sets() {
 	assert !string_is_ascii_whitespace('')
-	assert only_whitespace_bytes('', true)
+	assert only_discarded_whitespace('')
 	for code in 0 .. 256 {
 		text := ' \t\r\n' + u8(code).ascii_str() + ' '
 		assert string_is_ascii_whitespace(text) == (code in [9, 10, 11, 12, 13, 32])
-		assert only_whitespace_bytes(text, true) == (code in [9, 10, 13, 32])
+		assert only_discarded_whitespace(text) == (code in [9, 10, 13, 32])
 	}
 	for text in ['\u00a0', '\u2003', 'a' + ' '.repeat(4096), ' '.repeat(4096) + 'a'] {
 		assert !string_is_ascii_whitespace(text)
-		assert !only_whitespace_bytes(text, true)
+		assert !only_discarded_whitespace(text)
 	}
 }
