@@ -111,3 +111,32 @@ fn test_site_compatibility_json_parsing_is_strict() {
 	}
 	assert missing_action_rejected
 }
+
+fn test_compatibility_host_filter_preserves_full_pattern_decisions() {
+	mut data := default_site_compatibility_data()
+	for rule in data.rules_ {
+		assert rule.required_host_suffix_ != ''
+	}
+	idna := SiteCompatibilityRule.create(['https://café.com/news/*'], [.hide_ladybird], [])!
+	assert idna.required_host_suffix_ == 'xn--caf-dma.com'
+	data.add_rule(idna)
+	mixed := SiteCompatibilityRule.create(['https://first.test/*', 'https://second.test/*'],
+		[.hide_ladybird], [])!
+	assert mixed.required_host_suffix_ == ''
+	data.add_rule(mixed)
+	dynamic := SiteCompatibilityRule.create(['https://:tenant.example.org/*'], [.hide_ladybird], [])!
+	assert dynamic.required_host_suffix_ == ''
+	data.add_rule(dynamic)
+	for input in ['https://www.bbc.com/', 'https://TWITCH.tv/path', 'https://a.b.twitch.tv/',
+		'https://nottwitch.tv/', 'http://cnn.com/', 'https://www.nytimes.com:8443/',
+		'https://cnn.com@other.test/', 'https://user@cnn.com/', 'https://meet.google.com/',
+		'https://café.com/news/story', 'https://xn--caf-dma.com/other', 'https://second.test/',
+		'https://foo.example.org/', 'data:text/plain,news'] {
+		url := dom.URL{value: input}
+		mut expected := compatibility_test_user_agent
+		for rule in data.rules_ {
+			if rule.matches(url) { expected = rule.apply_user_agent_transformations(expected) }
+		}
+		assert data.user_agent_for_url(url, compatibility_test_user_agent) == expected
+	}
+}

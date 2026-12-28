@@ -6,6 +6,7 @@ module loader
 
 import dom
 import math
+import os
 import platform
 import urlpattern
 import x.json2
@@ -88,6 +89,7 @@ fn parse_exposed_interfaces(object map[string]json2.Any) ![]string {
 pub struct SiteCompatibilityRule {
 mut:
 	patterns_                   []string
+	required_host_suffix_       string
 	origins_                    []dom.Origin
 	max_chromium_major_version_  ?u32
 	compiled_patterns_          []&urlpattern.URLPattern
@@ -141,6 +143,23 @@ pub fn SiteCompatibilityRule.from_json(value json2.Any) !SiteCompatibilityRule {
 	return rule
 }
 
+// Only literal DNS names and a leading wildcard are eligible. Use the
+// compiled hostname so case normalization and IDNA agree with URLPattern.
+// A matching suffix is never sufficient to accept a rule.
+fn compatibility_host_suffix(patterns []&urlpattern.URLPattern) string {
+	mut suffix := ''
+	for pattern in patterns {
+		host := pattern.hostname()
+		literal := if host.starts_with('*.') { host[2..] } else { host }
+		if literal == '' || (suffix != '' && literal != suffix) { return '' }
+		for ch in literal {
+			if !(ch.is_alnum() || ch == `.` || ch == `-`) { return '' }
+		}
+		suffix = literal
+	}
+	return suffix
+}
+
 pub fn SiteCompatibilityRule.create(patterns []string, transformations []UserAgentTransformation, exposed_interfaces []string) !SiteCompatibilityRule {
 	mut compiled_patterns := []&urlpattern.URLPattern{cap: patterns.len}
 	for pattern in patterns {
@@ -152,6 +171,7 @@ pub fn SiteCompatibilityRule.create(patterns []string, transformations []UserAge
 	return SiteCompatibilityRule{
 		patterns_:                   patterns.clone()
 		compiled_patterns_:          compiled_patterns
+		required_host_suffix_:       compatibility_host_suffix(compiled_patterns)
 		user_agent_transformations_: transformations.clone()
 		exposed_interfaces_:         exposed_interfaces.clone()
 	}
@@ -277,9 +297,22 @@ pub fn (data &SiteCompatibilityData) rules() []SiteCompatibilityRule {
 	return data.rules_.clone()
 }
 
+const retain_compat_pattern_scan = os.getenv('VOX_RETAIN_COMPAT_PATTERN_SCAN') == '1'
+const trace_compat_host = os.getenv('VOX_TRACE_COMPAT_HOST') == '1'
+
 pub fn (data &SiteCompatibilityData) user_agent_for_url(url dom.URL, default_user_agent string) string {
 	mut user_agent := default_user_agent
+	mut host := ?string(none)
 	for rule in data.rules_ {
+		if !retain_compat_pattern_scan && rule.required_host_suffix_ != '' {
+			if host == none { host = url.serialized_host() }
+			if name := host {
+				if name != '' && !name.ends_with(rule.required_host_suffix_) {
+					if trace_compat_host { eprintln('Vox compatibility host skipped: ${name}') }
+					continue
+				}
+			}
+		}
 		if rule.matches(url) {
 			user_agent = rule.apply_user_agent_transformations(user_agent)
 		}
