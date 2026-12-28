@@ -309,8 +309,8 @@ fn test_module_namespace_lookup_handles_a_colliding_position() {
 	key := PropertyName.from_str('present')
 	alias := PropertyName.from_str('other')
 	mut properties := &ModuleNamespaceProperties{properties: [
-		ModuleNamespaceProperty{key, Value.from_i32(1)},
-		ModuleNamespaceProperty{alias, Value.from_i32(2)},
+		ModuleNamespaceProperty{key: key, getter: Value.from_i32(1)},
+		ModuleNamespaceProperty{key: alias, getter: Value.from_i32(2)},
 	]}
 	// Model a hash shared by two keys by retaining the other key's row.
 	properties.positions.set(property_lookup_hash(key), 1)
@@ -839,4 +839,32 @@ fn test_namespace_getter_revalidates_position_when_module_environment_changes() 
 	assert namespace.get(mut vm, key)!.as_double() == 42
 	replacement.set_mutable_binding(mut vm, x, Value.from_i32(43), true)!
 	assert namespace.get(mut vm, key)!.as_double() == 43
+}
+
+fn test_namespace_value_read_respects_getter_stack_limit_and_live_alias() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse('let x=1; export {x as value}; export function clear(){x=undefined}',
+		vm.realm(), 'alias.js', unsafe { nil })!
+	entry.link(mut vm)!
+	namespace := entry.get_module_namespace(mut vm)!
+	assert entry.evaluate(mut vm)!.promise.state == .fulfilled
+	key := PropertyName.from_str('value')
+	mut stack := vm.interpreter_stack()
+	limit := stack.limit
+	stack.limit = stack.top_ + frame_size_in_bytes(0) - 1
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'expected stack exhaustion'
+	} else {
+		assert is_throw_completion(err)
+	}
+	stack.limit = limit
+	before := stack.next_frame_id
+	assert namespace.get(mut vm, key)!.as_double() == 1
+	if direct_namespace_getters && direct_namespace_values && namespace_binding_hints
+		&& !native_function_profile_enabled {
+		assert stack.next_frame_id == before
+	}
+	call(mut vm, namespace.get(mut vm, PropertyName.from_str('clear'))!, js_undefined(), [])!
+	assert namespace.get(mut vm, key)!.is_undefined()
 }
