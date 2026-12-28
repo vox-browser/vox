@@ -66,6 +66,30 @@ fn test_color_blur_resamples_about_the_ink_center_with_clipped_padding() {
 	assert src == before
 }
 
+fn test_wide_blur_resolves_each_padded_axis_on_the_device_subpixel_grid() {
+	// Chromium 157, a 64x52 #4385bd rectangle on black. Both kernels
+	// use an 88x76 padded texture. Exact inverse scaling rounds the red
+	// channel up to 24 near the top and green up to 98 on the left.
+	mut src := []u8{len: 90 * 78 * 4}
+	for y in 13 .. 65 {
+		for x in 13 .. 77 {
+			p := (y * 90 + x) * 4
+			for c, value in [u8(67), 133, 189, 255] {
+				src[p + c] = value
+			}
+		}
+	}
+	mut dst := []u8{len: src.len}
+	assert document_color_blur(src.data, 90, 78, 360, dst.data, 4.01, 13, 13, 64, 52) == 1
+	for y in [11, 66] {
+		assert dst[(y * 90 + 45) * 4] == 23
+	}
+	assert document_color_blur(src.data, 90, 78, 360, dst.data, 4.02, 13, 13, 64, 52) == 1
+	for x in [15, 74] {
+		assert dst[(39 * 90 + x) * 4 + 1] == 97
+	}
+}
+
 fn test_color_blur_rounds_each_resize_from_the_original_extent() {
 	// A 22px square first scales to 11px on a centered 12px grid.
 	// Including the extra texel in the next resize raises the center

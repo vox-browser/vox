@@ -87,6 +87,7 @@ fn draw_document_color_blur(src &u8, width i32, height i32, pitch i32, dst &u8, 
 			}
 			backdrop_pitch: width * 4
 			matrices: matrices
+			draw_bounds: [i32(0), i32(tile.low - start), i32(0), i32(tile.high - start)]!
 			output_y: i32(tile.first - start)
 			output_height: i32(tile.last - tile.first)
 		) == 0 {

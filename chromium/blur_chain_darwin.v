@@ -100,7 +100,8 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 			}
 			tile := FilterTile{i32(ex - sx), i32(ey - sy), sx, sy, source, count, scale, split_input}
 			wanted := BlurBounds{horizontal.low, vertical.low, horizontal.high, vertical.high}
-			tile.apply(pixels.data, operations, 0, wanted, wanted, bgra, base, output_pitch, none) or {
+			tile.apply(pixels.data, operations, 0, wanted, wanted, bgra, base, output_pitch,
+				.document, none) or {
 				return 0
 			}
 			for line in vertical.first .. vertical.last {
@@ -134,10 +135,14 @@ fn blur_axis(offset int, size int, step int, count int, tile_dependent bool) Blu
 // Operations wrap their inputs. Group only contiguous color matrices,
 // and keep adjacent wide blurs on their reduced grids.
 fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, start int,
-	output BlurBounds, sibling BlurBounds, bgra i32, backdrop &u8, backdrop_pitch i32, tint ?[20]f32) ?BlurBounds {
+	output BlurBounds, sibling BlurBounds, bgra i32, backdrop &u8, backdrop_pitch i32,
+	resolve ggshape.ColorBlurResolve, tint ?[20]f32) ?BlurBounds {
 	width, height := tile.width, tile.height
 	sx, sy := tile.sx, tile.sy
 	scale := tile.scale
+	// The offset sampler requests a texel of support around its mask.
+	// Only the translated tile itself sets the edges of the final draw.
+	draw := if tint != none { output.expand(-1) } else { output }
 	// Only the blurs outside the next shadow expand this request.
 	// The shadow handles its own input and returns the merged ink.
 	mut remaining := 0
@@ -265,6 +270,8 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
 			subset: subset
+			draw_bounds: draw.offset(-sx, -sy).coordinates()
+			resolve: if remaining > 0 { ggshape.ColorBlurResolve.intermediate } else { resolve }
 			backdrop: if stop == start { backdrop } else if transparent.len > 0 {
 				unsafe { &u8(transparent.data) }
 			} else { unsafe { &u8(nil) } }

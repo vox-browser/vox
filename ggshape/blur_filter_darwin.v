@@ -52,11 +52,21 @@ pub fn color_blur_kernel_radius(sigma f32) int {
 	return int(math.ceil(f64(3 * math.min(sigma, f32(4)))))
 }
 
+pub enum ColorBlurResolve {
+	document
+	shadow
+	intermediate
+}
+
 @[params]
 pub struct ColorBlurRows {
 pub:
 	// Constrain bilinear taps to the requested subset of a shared input.
 	subset bool
+	// A draw clips the reduced texture to the requested tile before
+	// positioning it. A zero span selects the whole axis.
+	draw_bounds [4]i32
+	resolve ColorBlurResolve
 	output_y      i32
 	output_height i32 = -1
 	// Optional premultiplied destination aligned with the output rows.
@@ -143,9 +153,9 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	} else {
 		mut mapping := identity
 		for index, stage in stages {
-			y := if index == stages.len - 1 { rows.output_y } else { i32(0) }
 			first := passes.len
-			mapping = append_wide_blur(mut passes, stage, i32(count), mapping, y)
+			mapping = append_wide_blur(mut passes, stage, i32(count), mapping, rows,
+				index == stages.len - 1)
 			passes[first].matrices = stage.input_matrices.data
 			passes[first].matrix_count = i32(stage.input_matrices.len)
 		}
@@ -182,7 +192,7 @@ pub fn wide_blur_outset(length i32, sigma f32) int {
 // Map each new grid directly into the preceding texture. Enlarging that
 // texture to device pixels first would interpolate and round the colors twice.
 fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
-	previous [4]f32, output_y i32) [4]f32 {
+	previous [4]f32, rows ColorBlurRows, last bool) [4]f32 {
 	scale := f32(4) / stage.sigma
 	mut steps := blur_downsample_steps(scale)
 	cx := f32(stage.ink_x) + f32(stage.ink_width) * .5
@@ -212,7 +222,40 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 	w, h := 2 * (i32(x) + pad), 2 * (i32(y) + pad)
 	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, -f32(pad), -f32(pad)]!, unsafe { nil }, 0, [4]i32{}}
 	passes << C.VoxBlurPass{w, h, count, 1, [f32(1), 1, 0, 0]!, unsafe { nil }, 0, [4]i32{}}
-	return [current, current, x + pad - cx * current, y + pad + (f32(output_y) - cy) * current]!
+	// Only the final draw places the padded texture on the device's
+	// subpixel grid. An intermediate blur still samples the original map.
+	if !last || rows.resolve == .intermediate {
+		offset := if last { f32(rows.output_y) } else { f32(0) }
+		return [current, current, x + pad - cx * current, y + pad + (offset - cy) * current]!
+	}
+	bounds := rows.draw_bounds
+	sx, tx := blur_resolve_axis(x + pad, current, cx, bounds[0], bounds[2], rows.resolve)
+	sy, ty := blur_resolve_axis(y + pad, current, cy, bounds[1], bounds[3], rows.resolve)
+	return [sx, sy, tx, ty + f32(rows.output_y) * sy]!
+}
+
+// A document draw takes a whole-texel subset of the reduced texture.
+// When merging a shadow, both layers clip at the device pixel instead.
+// Project the two edges independently onto Chromium's 1/256-pixel grid
+// because a tile can cut just one side of the padded texture.
+fn blur_resolve_axis(half f32, scale f32, center f32, low i32, high i32,
+	resolve ColorBlurResolve) (f32, f32) {
+	mut left, mut right := -half, half
+	if high > low {
+		mut lo := (f32(low) - center) * scale
+		mut hi := (f32(high) - center) * scale
+		if resolve == .document {
+			lo = f32(math.floor(f64(lo) + .001))
+			hi = f32(math.ceil(f64(hi) - .001))
+		}
+		left = math.max(left, lo)
+		right = math.min(right, hi)
+	}
+	start := math.round(f64(left) * 256 / scale) / 256
+	end := math.round(f64(right) * 256 / scale) / 256
+	if end <= start { return scale, half - center * scale }
+	slope := f64(right - left) / (end - start)
+	return f32(slope), f32(f64(half + left) - (f64(center) + start) * slope)
 }
 
 struct ShadowMask {

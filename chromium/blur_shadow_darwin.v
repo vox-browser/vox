@@ -49,6 +49,10 @@ fn (a BlurBounds) offset(dx int, dy int) BlurBounds {
 	return BlurBounds{a.left + dx, a.top + dy, a.right + dx, a.bottom + dy}
 }
 
+fn (a BlurBounds) coordinates() [4]i32 {
+	return [i32(a.left), i32(a.top), i32(a.right), i32(a.bottom)]!
+}
+
 // Does this branch crop ink that the other branch still needs?
 fn (ink BlurBounds) is_subset_request(output BlurBounds, sibling BlurBounds, support int) bool {
 	return (sibling.left < output.left && ink.left < output.left - support)
@@ -76,7 +80,8 @@ fn (tile FilterTile) draw(pixels &u8, operations &C.NativeCSSFilterOperation, in
 	// reads an extra texel) and then through the shadow's blur kernel.
 	dx, dy := shadow_device_offset(op, tile.scale)
 	reach := int(math.ceil(f64(3 * (op.third * tile.scale)))) + 1
-	request := wanted.offset(-dx, -dy).expand(reach)
+	output := wanted.offset(-dx, -dy)
+	request := output.expand(reach)
 	mut next := index + 1
 	for next < tile.count && unsafe { operations[next].kind } != 1 {
 		if unsafe { operations[next].kind } == 0 {
@@ -94,10 +99,10 @@ fn (tile FilterTile) draw(pixels &u8, operations &C.NativeCSSFilterOperation, in
 		unsafe { vmemcpy(mask.data, pixels, mask.len) }
 		mask_ink := tile.draw(mask.data, operations, next, request)?
 		foreground := tile.draw(pixels, operations, next, wanted)?
-		return tile.merge(pixels, mask.data, foreground, mask_ink, request, op, next - index - 1)
+		return tile.merge(pixels, mask.data, foreground, mask_ink, request, output, op, next - index - 1)
 	}
 	ink := tile.draw(pixels, operations, next, wanted.combine(request))?
-	return tile.merge(pixels, pixels, ink, ink, request, op, next - index - 1)
+	return tile.merge(pixels, pixels, ink, ink, request, output, op, next - index - 1)
 }
 
 // A blurred input needs two resolves. Append the shadow kernel to the mask's
@@ -126,7 +131,7 @@ fn (tile FilterTile) blurred_shadow(pixels &u8, operations &C.NativeCSSFilterOpe
 	// already counts the shadow kernel in its remaining support.
 	radius := int(math.ceil(f64(3 * (op.third * tile.scale))))
 	ink := tile.apply(mask.data, chain.data, start, request, wanted.expand(-radius),
-		0, shadow.data, stride, shadow_tint(op))?
+		0, shadow.data, stride, .shadow, shadow_tint(op))?
 	left := math.max(0, int(dx))
 	right := math.min(int(tile.width), int(tile.width + dx))
 	if right > left {
@@ -138,12 +143,12 @@ fn (tile FilterTile) blurred_shadow(pixels &u8, operations &C.NativeCSSFilterOpe
 		}
 	}
 	foreground := tile.apply(pixels, operations, index + 1, wanted, request.expand(radius),
-		0, shadow.data, stride, none)?
+		0, shadow.data, stride, .shadow, none)?
 	return foreground.combine(ink.offset(dx, dy))
 }
 
 fn (tile FilterTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink BlurBounds,
-	request BlurBounds, op &C.NativeCSSFilterOperation, input_count int) ?BlurBounds {
+	request BlurBounds, output BlurBounds, op &C.NativeCSSFilterOperation, input_count int) ?BlurBounds {
 	width, height := tile.width, tile.height
 	sx, sy := tile.sx, tile.sy
 	scale := tile.scale
@@ -185,6 +190,8 @@ fn (tile FilterTile) merge(pixels &u8, input &u8, foreground BlurBounds, ink Blu
 		}
 		if ggshape.document_color_blur(mask, width, height, width * 4, shadow.data, sigma,
 			i32(left - sx), i32(top - sy), i32(right - left), i32(bottom - top),
+			draw_bounds: output.offset(-sx, -sy).coordinates()
+			resolve: .shadow
 			backdrop: shadow.data
 			backdrop_pitch: width * 4
 			matrices: [shadow_tint(op)]

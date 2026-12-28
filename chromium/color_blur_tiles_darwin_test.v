@@ -232,6 +232,30 @@ fn test_sparse_shadow_rows_share_the_root_blur_grid_until_composited() {
 	}
 }
 
+fn test_fractional_wide_blur_resolves_before_shadow_and_saturation_on_each_tile() {
+	// Chromium 157: blur(4.01px) drop-shadow(6px 13px 1px #3456abab)
+	// saturate(2). The last two rectangles cross y=255 and y=509
+	// with their padded blur and their foreground respectively.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: 2, second: f32(int(painting.ColorFilterType.saturate))},
+		C.NativeCSSFilterOperation{kind: 1, first: 6, second: 13, third: 1,
+			red: f32(52) / 255, green: f32(86) / 255, blue: f32(171) / 255, alpha: f32(171) / 255},
+		C.NativeCSSFilterOperation{kind: 0, first: 4.01},
+	]
+	for sample in [[49, 71, 50, 91, 149, 255], [49, 85, 59, 255, 64, 78],
+		[199, 83, 244, 250, 56, 120], [199, 79, 247, 127, 81, 241], [499, 85, 510, 255, 61, 75]] {
+		top := sample[0] - 29
+		mut dst := []u8{len: 122 * 110 * 4, init: 255}
+		assert draw_document_blur_chain(src.data, 256, dst.data, 122, 110, 0, ops.data, 3,
+			1, 29, 19, i32(top), 832, 256, 1, 3, dst.data) == 1
+		p := ((sample[2] - top) * 122 + sample[1] - 19) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 3]) <= 1, 'top=${top} channel=${c} got=${dst[p + c]}'
+		}
+	}
+}
+
 fn test_full_resolution_blur_passes_its_kernel_bounds_to_the_next_grid() {
 	// At (48,199) the second tile sees only the bottom of the rectangle.
 	// The first blur reserves 13px but its full-resolution kernel reaches
@@ -504,6 +528,26 @@ fn test_shadow_blends_the_filtered_foreground_before_rounding() {
 			actual := int(dst[p + c]) + 255 - dst[p + 3]
 			assert math.abs(actual - sample[c + 2]) <= 1, 'y=${sample[1]} channel=${c} actual=${actual}'
 		}
+	}
+}
+
+fn test_translated_shadow_clips_its_draw_before_the_offset_sampler_border() {
+	// The first shadow crosses the y=509 tile boundary. Including the
+	// sampler border in its draw changes blue from 26 to 28 after contrast.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: 1.6, second: f32(int(painting.ColorFilterType.contrast))},
+		C.NativeCSSFilterOperation{kind: 1, first: -4, second: 6, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+		C.NativeCSSFilterOperation{kind: 1, first: 6, second: 13, third: 4.01,
+			red: f32(52) / 255, green: f32(86) / 255, blue: f32(171) / 255, alpha: f32(171) / 255},
+	]
+	mut dst := []u8{len: 140 * 128 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 140, 128, 0, ops.data, 3,
+		1, 38, 10, 461, 832, 256, 1, 3, dst.data) == 1
+	p := ((518 - 461) * 140 + 95 - 10) * 4
+	for c, value in [246, 18, 26] {
+		assert math.abs(int(dst[p + c]) - value) <= 1, 'channel=${c} got=${dst[p + c]}'
 	}
 }
 
