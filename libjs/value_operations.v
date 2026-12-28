@@ -9,8 +9,6 @@ import strconv
 // use the ToPrimitive algorithms in value_coercion.v.
 
 const direct_string_add = os.getenv('VOX_LIBJS_DIRECT_STRING_ADD') != '0'
-const strict_identity_first = os.getenv('VOX_LIBJS_STRICT_IDENTITY_FIRST') != '0'
-const trace_strict_identity = os.getenv('VOX_TRACE_STRICT_IDENTITY') == '1'
 const direct_strict_value_equality = os.getenv('VOX_LIBJS_DIRECT_STRICT_VALUE_EQUALITY') != '0'
 
 fn is_number_whitespace(character u16) bool {
@@ -528,13 +526,6 @@ fn strict_equal_cells_or_numbers(lhs Value, rhs Value) bool {
 	}
 	return unsafe {
 		left_tag := *(&ValueTag(lhs.bits))
-		// An object or symbol cannot share its address with a different
-		// live cell. Only strings and BigInts need a second tag for content
-		// comparison. Private interpreter cells still compare unequal.
-		if strict_identity_first && left_tag in [.object, .symbol] {
-			if trace_strict_identity { eprintln('VOX_STRICT_IDENTITY') }
-			return left == right
-		}
 		if left_tag != *(&ValueTag(rhs.bits)) { false }
 		else {
 			match left_tag {
