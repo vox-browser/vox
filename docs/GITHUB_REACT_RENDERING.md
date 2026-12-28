@@ -8069,3 +8069,83 @@ passed again under both GC modes with the variable unset and set to 1
 (all builds, tests and guards 0). The exact AST comparison again exited
 1 on classes.js alone. The browser numbers above describe the experiment
 and its same-binary control. No separate post-restoration cohort was run.
+
+### 2026-12-28 fresh layout decision experiment
+
+With no earlier layout to reuse, the first pass recorded fresh
+decisions for boxes whose descendants already defaulted to fresh.
+An initial instrumented replay on `846e18d394bb9bed` counted 5,043
+calls with no reuse source. `66be4794c` skips those reuse checks and
+map writes while the decision map is empty. The geometry records
+and first-call bookkeeping are still needed by subsequent passes.
+
+The leased experimental build at dirty HEAD `5ee34bedb` used 33 parallel
+production C units, inputs `2a0d47559b035d94`, executable `51e428f5236db7eb`.
+The archive, tool, browser and native library hashes and both reference
+PNGs were pinned and checked. Separate diagnostic runs with
+`VOX_VERIFY_INCREMENTAL_LAYOUT=1` each reported seven comparisons with
+zero mismatches. Both retained 1,066 first-pass geometry records, with
+0 vs 1,066 decision entries. First-pass geometry took 1,205,757,538 vs
+1,207,147,207 thread instructions including instrumentation. LibJS
+executed generations 1107 and 1119 with persistent native caching,
+no native hits and no JavaScriptCore context.
+
+`measure_load_parallelism.py --js-engine libjs --repeat 7 --windowed
+--screenshot-scale 2 --control-env VOX_SKIP_FRESH_LAYOUT_DECISIONS=0`
+alternated fresh launches through hydrated PNG. Every browser exited zero
+and all 14 unprofiled PNGs matched each other exactly.
+
+| Fresh layout | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Skip | 3306, 3455, 3559, 3523, 3588, 4103, 3904 | 28732876975, 28657942513, 28770832216, 28721609057, 28730016334, 29540878374, 28962674455 |
+| Control | 3416, 3366, 4275, 3347, 3549, 4396, 3341 | 28905666716, 29055239046, 29029465087, 28421879635, 29745977182, 29330144230, 28623814301 |
+
+The experiment won three of seven elapsed pairs. Median observed
+instructions fell from 29,029,465,087 to 28,732,876,975, but median
+elapsed rose from 3416 to 3559 ms. Load ranged from 75.2 to 82.1
+on 18 CPUs. Replays served 159 or 161 requests. These data do not
+establish a page speedup.
+
+The experimental build ran `github_hydrated_render.py --vox-js-engine
+libjs --repeat 7` against Brave 159.1.101.67 (`d69e1b728d5b6412`,
+framework `ebc3bdf41591312c`) on manifest `d420582bd13144bc`.
+Seven alternating pairs used original-origin replay, enabled author
+scripts, fresh private profiles and HTTP caches, retained OS caches
+and one second settle. Elapsed covers launch through 1024×768 1×
+document PNG including Vox audit and teardown, ending at Brave CDP
+delivery. Process-tree instructions are observed lower bounds excluding
+GPU and external services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4233, 4329, 4390, 4413, 4314, 4317, 4307 | 27265813025, 27675733267, 27867019454, 27629569986, 27690779877, 27670177161, 27678808769 | 1, 1, 1, 1, 1, 0, 1 |
+| Brave | 3235, 2813, 2552, 2681, 2956, 2647, 2562 | 20873886161, 20340214081, 20340749443, 20406617775, 20227860340, 20513720309, 20325950600 | 2, 1, 1, 2, 3, 1, 2 |
+
+Median elapsed was 4317 vs 2681 ms with Vox slower in every pair.
+Median instructions were 27,675,733,267 vs 20,340,749,443, worst
+observed ratio 1.378. Load ranged from 79.2 to 86.7. All content
+audits passed with zero browser exits. Vox missed its reference by
+67,316 pixels and Brave by 76,888 pixels throughout. Driver 1,
+enclosing script and guard 0. No acceptance.
+
+Live GitHub executed LibJS generation 1005 with 75 modules, zero
+native hits and no JSC context. It showed 36 rows, latest commit,
+README and 55 commit links (exit 0). Screenshot smoke passed 8/11,
+with the same inline-node, ordered-list and text-decorations failures
+(script and guard 1). Local evidence is in
+`docs/performance/github-libjs-20261228-0553.json`.
+
+The final default keeps the prior behavior. Set
+`VOX_SKIP_FRESH_LAYOUT_DECISIONS=1` to opt in. The measurements
+describe the experimental binary and its control. The restored
+default was verified in focused tests only.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` for
+`layout/relayout_decision_storage_test.v` under default GC,
+`-gc none` and `-prealloc -gc none`, plus
+`layout/incremental_retained_caches_test.v` under default GC.
+Both settings passed before and after restoring the default
+(compilers, tests and guards exited zero). The storage test now
+supplies a prior state to exercise growth and checks separately
+that a fresh pass still records geometry.
