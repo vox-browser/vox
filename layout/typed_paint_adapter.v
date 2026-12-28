@@ -4100,16 +4100,6 @@ fn svg_url_mask_for_box(node &Node, state &LayoutState,
 // StackingContext composes transforms while descending the paintable tree.
 // Carry the accumulated matrix through construction too, instead of copying a
 // complete child subtree once for every transformed ancestor.
-//
-// Paintable's cached positioned bit has a painting-specific exception to
-// Layout::Node::is_positioned(): flex and grid items with a non-auto z-index
-// behave as positioned for stacking even when their computed position remains
-// static.
-fn paintable_is_positioned(node &Node, computed &css.ComputedValues) bool {
-	return node.is_positioned()
-		|| ((node.is_flex_item() || node.is_grid_item()) && computed.z_index() != none)
-}
-
 fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, ancestor_paint_transform [6]f64) BlockBox {
 	platform.cooperative_work_checkpoint()
 	styled := node.as_node_with_style() or { return BlockBox{} }
@@ -4209,9 +4199,12 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	mut svg_stroke_opacity := 1.0
 	mut z_index := 0
 	mut z_index_auto := true
-	positioned := paintable_is_positioned(node, computed)
-	floating := node.is_floating()
-	inline_or_replaced := node.is_inline() || node.is_replaced_box()
+	css_position := computed.position()
+	display := computed.display()
+	inline_outside := display.is_inline_outside()
+	flex_or_grid_item := node.is_flex_item() || node.is_grid_item()
+	// Static flex and grid items with a z-index still paint as positioned.
+	positioned := css_position != .static_ || (flex_or_grid_item && computed.z_index() != none)
 	mut stacking_context := node.establishes_stacking_context()
 	mut marker_shape := ''
 	mut paint_transform := [6]f64{}
@@ -4827,7 +4820,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 			lines = []TextLine{}
 		}
 	}
-	display := computed.display()
+	chromium := node.document().font_rendering_policy() == .chromium
+	table_inside := display.is_table_inside()
 	uses_collapsed_borders := used.use_collapsing_borders_model()
 	mut table_cell_borders := used.override_borders_data()
 	if display.is_table_cell() && table_cell_borders == none {
@@ -4836,7 +4830,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	paint_border := compatibility_paint_border_edges(used)
 	return BlockBox{
 		tag_name: tag_name
-		snaps_background_rect: node.document().font_rendering_policy() == .chromium
+		snaps_background_rect: chromium
 		x: paint_position.x().to_double()
 		y: paint_position.y().to_double()
 		width: paint_width
@@ -4849,16 +4843,14 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		z_index: z_index
 		z_index_auto: z_index_auto
 		positioned: positioned
-		floating: floating
-		absolutely_positioned: node.is_absolutely_positioned()
-		inline_or_replaced: inline_or_replaced
-		inline_painting_context: node.is_inline_block() || node.is_inline_table()
-		atomic_in_flow: node.is_flex_item() || node.is_grid_item()
-			|| (node.document().font_rendering_policy() == .chromium
-				&& node.display().is_inline_outside() && node.is_atomic_inline())
+		floating: node.is_floating()
+		absolutely_positioned: css_position in [.absolute, .fixed]
+		inline_or_replaced: inline_outside || node.is_replaced_box()
+		inline_painting_context: inline_outside && (display.is_flow_root_inside() || table_inside)
+		atomic_in_flow: flex_or_grid_item || (chromium && inline_outside && node.is_atomic_inline())
 		stacking_context: stacking_context
 		paintable_with_lines: layout_debug_paintable_class(node) == 'PaintableWithLines'
-		table_inside: display.is_table_inside()
+		table_inside: table_inside
 		table_cell: display.is_table_cell()
 		uses_collapsed_borders: uses_collapsed_borders
 		table_cell_coordinates: retained_box_paint_payload(used.table_cell_coordinates())
@@ -4938,7 +4930,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		overflow_clip: retained_box_paint_payload(overflow_clip)
 		writing_mode: computed.writing_mode()
 		direction: computed.direction()
-		sticky_position: node.is_sticky_position()
+		sticky_position: css_position == .sticky
 		own_paint_transform: paint_transform
 		own_paint_transform_4x4: paint_transform_4x4
 		uses_own_paint_transform_4x4: uses_paint_transform_4x4
