@@ -188,13 +188,15 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 	return f32(math.ceil(f64(f32(length) * scale * .5)))
 }
 
-// Map the centered floating-point destination back to the ink. Retain
-// the rounded edge before subtracting the integral grid extent.
+// Chromium's first resize maps a source with a one-texel transparent
+// border. Include that texel when rounding the transformed edge, then
+// remove it in source space since we upload only the ink rectangle.
 fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
 	half := f32(length) * .5
 	edge := half * scale
-	inverse := f32(1) / (edge / half)
-	return inverse, (edge - extent) * inverse
+	forward := edge / half
+	inverse := f32(1) / forward
+	return inverse, (edge + forward - extent) * inverse - 1
 }
 
 // The centered grid can include a partial texel beyond each ink edge.

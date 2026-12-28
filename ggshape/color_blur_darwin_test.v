@@ -119,6 +119,27 @@ fn test_first_resize_preserves_fractional_edges_independent_of_layer_padding() {
 	}
 }
 
+fn test_first_resize_includes_transparent_border_in_fractional_edge_rounding() {
+	// Chromium 157, a 63x65 white rectangle over black. Without the
+	// border the left edge samples round to 238, 243 and 138.
+	mut src := []u8{len: 128 * 128 * 4}
+	for y in 32 .. 32 + 65 {
+		for x in 32 .. 32 + 63 {
+			p := (y * 128 + x) * 4
+			for c in 0 .. 4 {
+				src[p + c] = 255
+			}
+		}
+	}
+	mut dst := []u8{len: src.len}
+	left := (64 * 128 + 32) * 4
+	assert document_color_blur(src.data, 128, 128, 512, dst.data, 5.609375, 32, 32, 63, 65) == 1
+	assert dst[left + 8 * 4] == 239
+	assert dst[left + 9 * 4] == 244
+	assert document_color_blur(src.data, 128, 128, 512, dst.data, 4.421875, 32, 32, 63, 65) == 1
+	assert dst[left] == 139
+}
+
 fn test_color_blur_rounds_each_resize_from_the_original_extent() {
 	// A 22px square first scales to 11px on a centered 12px grid.
 	// Including the extra texel in the next resize raises the center
