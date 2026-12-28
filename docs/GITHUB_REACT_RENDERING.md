@@ -8149,3 +8149,116 @@ Both settings passed before and after restoring the default
 (compilers, tests and guards exited zero). The storage test now
 supplies a prior state to exercise growth and checks separately
 that a fresh pass still records geometry.
+
+### LibJS short attribute selectors on 28 December 2026
+
+The compact JavaScript cache in `670853db3` was withdrawn in
+`0f7973893`. LibJS took the native DOM path for 27,504 matches in
+both diagnostic launches. A separate trace counted 25,407 short
+tag matches among 50,148 matches. The cache receives no performance
+credit. Its cross-engine regression test remains. An initial LibJS
+fixture failed before running scripts because Performance needed
+settings. Binding a navigation document fixed the test.
+
+The first cohort used local production inputs at `1c0ca1b00`
+(dirty, input digest `3d27143facfe2ba4`, executable `c06817055fa36fd0`,
+33 parallel C units). LibJS generations were 1096 and 1127. The
+2× control set `VOX_CACHE_TAG_SELECTORS=0`. Median elapsed was
+3391 vs 3520 ms, with identical captures. The separate 1× comparison
+took 4565 vs 2801 ms, median observed instructions 27,807,202,697 vs
+20,445,701,025 and worst observed ratio 1.440. Loads spanned 68.0–83.4.
+All 14 content checks passed. Vox differed by 67,316 pixels, Brave by
+76,888 or 76,889. Live LibJS generation 1012 loaded 75 modules, 36 rows
+and 54 commit links. The first SVG command passed the same-size image
+test then exited 1 because nested references need full paths.
+
+| Selector cache | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Cache | 3472, 3303, 3309, 3519, 3391, 3440, 3360 | 29080172855, 28818867812, 28810475259, 28691465674, 28692707075, 28750701967, 28784790421 |
+| Control | 3425, 3274, 3544, 3569, 3470, 3602, 3520 | 28847948717, 28792229294, 28882952922, 28916781745, 28837443032, 28931162281, 29427487609 |
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5208, 4565, 5132, 4265, 4240, 4805, 4223 | 27973869012, 27886373021, 29124607540, 27735196677, 27602060944, 27781475518, 27807202697 | 1, 1, 1, 0, 0, 1, 1 |
+| Brave | 2962, 2801, 2602, 2754, 2761, 2953, 2969 | 20822460177, 20445701025, 20313142795, 20631922638, 20223857084, 20682296856, 20375310917 | 1, 2, 3, 1, 1, 1, 1 |
+
+The second cohort used `793211b27` (dirty, inputs `ff94929fdd710c90`,
+executable `d99fb7eafa31fd24`, 33 parallel C units). The LibJS DOM
+binding recognizes a restricted, fully checked ASCII attribute suffix
+on a short tag query. It only rejects impossible subjects. Possible
+hits, unsupported selectors and syntax errors still go through CSS.
+With `VOX_LIBJS_TRACE_SHORT_LOOKUPS=1`, the probe recorded 15,241
+attribute misses for matches and 15,228 for querySelector, versus
+zero with `VOX_LIBJS_SHORT_ATTRIBUTE_QUERIES=0`. LibJS executed
+generations 1232 and 1165. All probes used persistent caching,
+with zero native cache hits and no JavaScriptCore context.
+
+Both cohorts ran fresh alternating pairs on 18 CPUs with
+`measure_load_parallelism.py --js-engine libjs --repeat 7 --windowed
+--screenshot-scale 2` and the indicated `--control-env` setting,
+from launch through hydrated PNG without extra settle. The second
+cohort's fast path won two elapsed pairs. Median instructions fell
+from 28,811,093,359 to 28,772,073,332 while median elapsed rose from
+3428 to 3478 ms. Load spanned 101–113. All 14 PNGs matched each other
+(SHA-256 prefix `1b08c427c7736ec4`).
+
+| Attribute rejection | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3657, 3537, 3478, 3543, 3460, 3329, 3273 | 29624151858, 28772073332, 28721135024, 29041728461, 28922561406, 28489605440, 28732000208 |
+| Control | 3724, 3464, 3455, 3324, 3428, 3261, 3373 | 28854963916, 28842018971, 28762917894, 28764896179, 28844169477, 28811093359, 28771560887 |
+
+A separate Vox comparison on the same pinned binary added
+`--screenshot-scale 1 --settle-seconds 1` in place of the 2× setting.
+Five of seven elapsed pairs improved. Medians were 4419 vs 4537 ms
+and 28,668,494,636 vs 29,100,315,017 instructions. Load spanned
+87–91. All 14 images matched each other (`3d2974a6d4`). The fast
+path remains enabled. Variation and the opposite elapsed direction
+at 2× leave the overall page speedup unresolved.
+
+| Attribute rejection | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4419, 5364, 4296, 4314, 4247, 5035, 4907 | 28706243704, 28415285045, 28621051631, 28770232255, 28668494636, 28734740222, 28627500269 |
+| Control | 4537, 5910, 4300, 4288, 5867, 5124, 4381 | 29484271605, 30536610950, 28631105080, 28543194085, 29485987787, 29100315017, 28750659834 |
+
+Both browser comparisons used `github_hydrated_render.py
+--vox-js-engine libjs --repeat 7` on original-origin replay
+`d420582bd13144bc` with Brave 159.1.101.67 (`d69e1b728d5b6412`,
+framework `ebc3bdf41591312c`). Seven alternating pairs used fresh
+private profiles and HTTP caches, retained OS caches, enabled scripts
+and one second settle. Timing starts at process launch and includes
+window setup and encoded 1024×768 document PNG at 1×, through audit
+and teardown on Vox and CDP delivery on Brave. Process-tree instruction
+counts are observed lower bounds, excluding external services and GPU
+work. The tables include missing final samples. Executables, libraries,
+inputs and references were hash checked.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4525, 4451, 4443, 5147, 4432, 5014, 5755 | 27963410024, 27822145090, 27854755870, 28223676195, 27755019728, 28085545739, 29379142252 | 1, 0, 0, 1, 1, 0, 1 |
+| Brave | 3012, 2643, 2695, 2895, 2768, 2923, 3449 | 20861209252, 20149098841, 20465272612, 20502410691, 20482284624, 20571509043, 20578647158 | 3, 2, 2, 2, 2, 1, 1 |
+
+Vox lost all seven pairs. Median elapsed was 4525 vs 2895 ms and
+median instructions 27,963,410,024 vs 20,502,410,691. Worst observed
+ratio was 1.458. Load spanned 81.0–92.4. All content audits passed.
+Vox differed from `b0d22ce1f8ab25c9` by 67,316 pixels and Brave from
+`803c35a688c539cd` by 76,888 throughout. Neither cohort qualifies.
+Browser exits were zero, both comparison drivers exited 1 on references,
+and both enclosing scripts and guards exited zero. Live GitHub ran
+LibJS generation 1013 with 75 modules, 36 rows, 54 commit links,
+README and latest commit present, no native errors or JavaScriptCore
+context. Live checks and Vox A/B drivers exited zero.
+
+Guarded V 0.5.3 `b8ab354` with `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` compiled
+`compact/selector_matches_test.v` and
+`libjsdom/element_selectors_test.v` under default GC and `-gc none`.
+Both switch settings passed each suite after fixture setup was fixed
+(compiler, test and guard exits zero, 3 GiB runtime guards).
+No LibJS parser, compiler or native cache code changed.
+`compare_screenshots.sh` passed all ten SVG references using full
+paths for nested inputs, including image source replacement, gradient
+and pattern updates and both paint-server collisions (exit/guard 0).
+Both smoke runs passed 8/11 with inline-node, ordered-list and
+text-decorations still failing (exit/guard 1). Local receipts are
+`docs/performance/github-libjs-20261228-0636.json` and
+`docs/performance/github-libjs-20261228-0707.json`.
