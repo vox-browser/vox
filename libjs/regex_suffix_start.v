@@ -4,7 +4,8 @@ import os
 import platform
 
 const optional_literal_suffix = os.getenv('VOX_LIBJS_OPTIONAL_SUFFIX') != '0'
-const direct_optional_suffix = os.getenv('VOX_LIBJS_DIRECT_OPTIONAL_SUFFIX') != '0'
+// The matcher saves work in isolation, but the GitHub page trial regressed.
+const direct_optional_suffix = os.getenv('VOX_LIBJS_DIRECT_OPTIONAL_SUFFIX') == '1'
 const trace_optional_suffix = os.getenv('VOX_LIBJS_TRACE_OPTIONAL_SUFFIX') == '1'
 
 // Bound the consumed prefix before a mandatory end-anchored character run.
