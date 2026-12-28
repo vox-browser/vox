@@ -8262,3 +8262,78 @@ Both smoke runs passed 8/11 with inline-node, ordered-list and
 text-decorations still failing (exit/guard 1). Local receipts are
 `docs/performance/github-libjs-20261228-0636.json` and
 `docs/performance/github-libjs-20261228-0707.json`.
+
+### Longer LibJS DOM selector keys on 28 December 2026
+
+`bb845f357` raises the selector copy limit from 63 to 127 ASCII
+bytes. Registry lookups keep their 64-byte buffer. A longer selector
+still needs a complete valid suffix before an absent tag can reject
+it. A separate `VOX_LIBJS_TRACE_SHORT_LOOKUPS=1` replay counted
+1,122 additional attribute matches rejected and 1,100 additional
+querySelector misses. The control rejected no extended keys.
+LibJS ran generations 1168 and 1125 with persistent cache enabled,
+no native hits and no JavaScriptCore context.
+
+The shared production build included the change at dirty head
+`50f2dc847`, inputs `f4f5ea2a18019285`, executable `360a21026d6d8ac7`,
+33 parallel C units. Both settings shared the new stack buffer.
+`measure_load_parallelism.py --js-engine libjs --windowed --repeat 7
+--control-env VOX_LIBJS_EXTENDED_SELECTOR_KEYS=0` alternated fresh
+launches through hydrated PNG. With `--screenshot-scale 2` and zero
+extra settle, medians were 3435 vs 3554 ms and 28,687,552,237 vs
+28,851,884,317 instructions. Three elapsed pairs improved.
+
+| Extended keys | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3338, 3429, 4172, 3390, 3570, 3632, 3435 | 28675697708, 28687552237, 28915318030, 28680658028, 28743796053, 28731554937, 28603250627 |
+| Control | 3309, 3554, 3775, 4205, 3382, 3485, 3568 | 28851884317, 29783643598, 28877275390, 29684549880, 28648647329, 28681053696, 28704049499 |
+
+With `--screenshot-scale 1 --settle-seconds 1`, medians were
+4848 vs 4947 ms and 28,798,647,477 vs 29,473,757,840 instructions.
+Five elapsed pairs improved. All captures matched within each scale.
+Load spanned roughly 101–169 on 18 CPUs. The inconsistent paired
+results and host contention leave the timing benefit uncertain.
+
+| Extended keys | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4391, 4893, 4368, 4897, 5598, 4848, 4786 | 28662443443, 30012891500, 28741064563, 30224940268, 28798647477, 28716272397, 29644965896 |
+| Control | 4947, 4378, 4564, 5259, 4645, 5899, 6485 | 28757172413, 28466175726, 30429760564, 28788619316, 29473757840, 29664023664, 30270482094 |
+
+`github_hydrated_render.py --vox-js-engine libjs --repeat 7` used
+Brave 159.1.101.67 (`d69e1b728d5b6412`, framework `ebc3bdf41591312c`),
+original-origin replay `d420582bd13144bc`, enabled scripts, fresh
+private profiles and HTTP caches, retained OS caches and one second
+settle. Executable, library, tool and fixture hashes were checked.
+The seven alternating pairs include startup, window setup and
+1024×768 1× encoded document PNG, ending after Vox audit and teardown
+or at Brave CDP delivery. Process-tree instruction counts are observed
+lower bounds excluding GPU and outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4583, 4417, 4505, 4405, 5376, 7006, 4349 | 27805609398, 27780265709, 27906766315, 27912381995, 28043954897, 30850665179, 29175333183 | 0, 0, 1, 1, 0, 1, 1 |
+| Brave | 2954, 2705, 2760, 2749, 3096, 2819, 2768 | 20482674907, 20394951129, 20697512403, 20409962857, 20582314257, 20076861180, 20380223652 | 1, 3, 2, 1, 0, 3, 1 |
+
+Vox lost all seven pairs. Median elapsed was 4505 vs 2768 ms and
+median observed instructions 27,912,381,995 vs 20,409,962,857.
+Worst observed ratio was 1.537. Load ranged from 142.4 to 158.4.
+Content checks passed. Every Vox capture differed from reference
+`b0d22ce1f8ab25c9` by 67,316 pixels and every Brave capture from
+`803c35a688c539cd` by 76,888. No acceptance. Browser exits were zero,
+comparison driver 1, Vox A/B drivers and enclosing guard 0.
+The live check exited zero with LibJS generation 1024, 75 modules,
+36 rows, 54 commit links, README and latest commit, no native errors
+and no JavaScriptCore context.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` on
+`libjs/utf16_ascii_storage_test.v` and `libjsdom/element_selectors_test.v`
+under default GC and `-gc none`. Both switch settings passed
+(compiler, test and guard exits zero, 3 GiB runtime guards).
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+passed 99/100 (exit and guard 1). The existing classes.js Animal
+constructor mismatch lacks uses-this-from-environment.
+`compare_screenshots.sh` passed ten SVG checks (exit and guard 0).
+Smoke passed 8/11, with inline-node, ordered-list and text-decorations
+still failing (exit and guard 1). Local evidence is in
+`docs/performance/github-libjs-20261228-0730.json`.
