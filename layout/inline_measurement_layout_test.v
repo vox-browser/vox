@@ -137,7 +137,10 @@ fn test_inline_measurement_keeps_a_recently_reused_question_across_eviction() {
 		reused := measurement_inline_compare(mut source, container, space, .normal, false)
 		assert reused == (index == 4 || (index == 6 && !retain_fifo_measurement_eviction))
 	}
-	assert source.measurement_chunk_pool_.inline_measurements_[u64(voidptr(container))].len == 4
+	entries := source.measurement_chunk_pool_.inline_measurements_[u64(voidptr(container))] or {
+		panic('Missing inline measurements after eviction')
+	}
+	assert entries.len == 4
 }
 
 fn test_committed_inline_measurement_hit_preserves_probe_eviction_order() {
@@ -154,13 +157,15 @@ fn test_committed_inline_measurement_hit_preserves_probe_eviction_order() {
 		assert !measurement_inline_compare(mut source, container, space, .normal, false)
 	}
 	key := u64(voidptr(container))
-	order := source.measurement_chunk_pool_.inline_measurements_[key].map(it.key.width)
+	before := source.measurement_chunk_pool_.inline_measurements_[key] or { panic('Missing inline measurements') }
+	order := before.map(it.key.width)
 	mut used := source.get_mutable(unsafe { &NodeWithStyle(container) })
 	used.set_content_width(CSSPixels.new(140))
 	space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(140)), AvailableSize.make_indefinite())
 	_ = run_inline_formatting_context_for_width(mut source, container, mut used, .normal, space, none, false)
 	assert used.line_boxes_are_shared_
-	assert source.measurement_chunk_pool_.inline_measurements_[key].map(it.key.width) == order
+	after := source.measurement_chunk_pool_.inline_measurements_[key] or { panic('Lost inline measurements') }
+	assert after.map(it.key.width) == order
 }
 
 fn test_inline_measurement_invalidates_text_style_width_font_and_tree_inputs() {
