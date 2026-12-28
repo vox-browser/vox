@@ -168,7 +168,14 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	}
 	passes[passes.len - 1].matrices = rows.matrices.data
 	passes[passes.len - 1].matrix_count = i32(rows.matrices.len)
-	return C.vox_filter_passes(src, width, height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4,
+	// Keep the first resize in ink-local coordinates. Adding a large
+	// transparent margin can round away the fraction that determines
+	// which side of a bilinear sampling boundary the edge lands on.
+	ink := stages[0]
+	input := if wide { unsafe { src + int(ink.ink_y) * pitch + ink.ink_x * 4 } } else { src }
+	input_width := if wide { ink.ink_width } else { width }
+	input_height := if wide { ink.ink_height } else { height }
+	return C.vox_filter_passes(input, input_width, input_height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4,
 		rows.backdrop, rows.backdrop_pitch)
 }
 
@@ -179,6 +186,15 @@ fn color_blur_kernel(sigma f32, radius int) ([56]f32, int) {
 
 fn blur_grid_half_extent(length i32, scale f32) f32 {
 	return f32(math.ceil(f64(f32(length) * scale * .5)))
+}
+
+// Map the centered floating-point destination back to the ink. Retain
+// the rounded edge before subtracting the integral grid extent.
+fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
+	half := f32(length) * .5
+	edge := half * scale
+	inverse := f32(1) / (edge / half)
+	return inverse, (edge - extent) * inverse
 }
 
 // The centered grid can include a partial texel beyond each ink edge.
@@ -207,7 +223,11 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		nx := blur_grid_half_extent(stage.ink_width, next)
 		ny := blur_grid_half_extent(stage.ink_height, next)
 		mut mapping := [ratio, ratio, x - nx * ratio, y - ny * ratio]!
-		if current == 1 {
+		if passes.len == 0 {
+			sx, tx := blur_resize_axis(stage.ink_width, next, nx)
+			sy, ty := blur_resize_axis(stage.ink_height, next, ny)
+			mapping = [sx, sy, tx, ty]!
+		} else if current == 1 {
 			mapping[0] *= previous[0]
 			mapping[1] *= previous[1]
 			mapping[2] = mapping[2] * previous[0] + previous[2]

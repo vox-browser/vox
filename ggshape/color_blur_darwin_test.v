@@ -90,6 +90,35 @@ fn test_wide_blur_resolves_each_padded_axis_on_the_device_subpixel_grid() {
 	}
 }
 
+fn test_first_resize_preserves_fractional_edges_independent_of_layer_padding() {
+	// Chromium 157, a 52px square of #4385bd over black. Sampling the
+	// padded layer directly rounds blue to 165 and green to 48.
+	pitch := 96 * 4
+	for pad in [0, 13, 32] {
+		mut src := []u8{len: pitch * 84}
+		for y in pad .. pad + 52 {
+			for x in pad .. pad + 52 {
+				p := y * pitch + x * 4
+				for c, value in [u8(67), 133, 189, 255] {
+					src[p + c] = value
+				}
+			}
+		}
+		mut dst := []u8{len: 84 * 84 * 4}
+		assert document_color_blur(src.data, 84, 84, i32(pitch), dst.data, 4.015625,
+			i32(pad), i32(pad), 52, 52) == 1
+		center := pad + 26
+		assert dst[((pad + 4) * 84 + center) * 4 + 2] == 164
+		assert dst[(center * 84 + pad + 4) * 4 + 2] == 164
+		if pad >= 2 {
+			assert document_color_blur(src.data, 84, 84, i32(pitch), dst.data, 4.046875,
+				i32(pad), i32(pad), 52, 52) == 1
+			assert dst[((pad - 2) * 84 + center) * 4 + 1] == 47
+			assert dst[(center * 84 + pad - 2) * 4 + 1] == 47
+		}
+	}
+}
+
 fn test_color_blur_rounds_each_resize_from_the_original_extent() {
 	// A 22px square first scales to 11px on a centered 12px grid.
 	// Including the extra texel in the next resize raises the center
