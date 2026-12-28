@@ -682,7 +682,42 @@ fn test_shadow_and_foreground_interpolate_cropped_blur_edges_in_tile_space() {
 	for c, expected in [25, 89, 255] {
 		assert math.abs(int(dst[p + c]) - expected) <= 1
 	}
+	// At (106,499) the horizontal tap also touches the top edge of the
+	// subset. Ignoring that edge rounds alpha up before the vertical blur.
+	corner := [ops[1], C.NativeCSSFilterOperation{kind: 0, first: 2.5}]
+	mut edge := []u8{len: 88 * 76 * 4}
+	assert draw_document_blur_chain(src.data, 256, edge.data, 88, 76, 0, corner.data, 2,
+		1, 12, 36, 487, 832, 256, 1, 3, unsafe { nil }) == 1
+	q := (12 * 88 + 70) * 4
+	for c, expected in [192, 112, 124] {
+		over_white := int(edge[q + c]) + 255 - edge[q + 3]
+		assert math.abs(over_white - expected) <= 1, 'channel=${c} actual=${over_white}'
+	}
 	assert src == before
+}
+
+fn test_contrast_after_a_shadow_preserves_cropped_blur_edge_rounding() {
+	// Chromium at (81,500), (81,549) and (49,550) on the split rectangle
+	// at (48,499). Contrast amplifies an extra byte in the cropped blur.
+	src := split_blur_rectangle()
+	for i, sigma in [f32(1.25), 1.5] {
+		ops := [
+			C.NativeCSSFilterOperation{kind: 2, first: 1.6, second: f32(int(painting.ColorFilterType.contrast))},
+			C.NativeCSSFilterOperation{kind: 1, first: -3.25, second: 6.75, third: 2,
+				red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+			C.NativeCSSFilterOperation{kind: 0, first: sigma},
+		]
+		pad := 16 + i
+		w, h := 64 + 2 * pad, 52 + 2 * pad
+		mut dst := []u8{len: w * h * 4, init: 255}
+		assert draw_document_blur_chain(src.data, 256, dst.data, i32(w), i32(h), 0, ops.data, 3,
+			1, i32(pad), i32(48 - pad), i32(499 - pad), 832, 256, 1, 3, dst.data) == 1
+		for sample in [[0, 33, 1, 94], [0, 33, 50, 71], [1, 1, 51, 237]] {
+			if sample[0] != i { continue }
+			p := ((pad + sample[2]) * w + pad + sample[1]) * 4
+			assert math.abs(int(dst[p + 2]) - sample[3]) <= 1, 'sigma=${sigma} blue=${dst[p + 2]}'
+		}
+	}
 }
 
 fn test_color_filter_before_blur_resolves_the_shadow_input_before_sampling() {

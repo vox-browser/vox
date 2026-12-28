@@ -294,3 +294,45 @@ fn test_subset_blur_interpolates_transparent_edges_without_reading_adjacent_pixe
 		}
 	}
 }
+
+fn test_subset_blur_inset_matches_chromium_at_byte_rounding_boundaries() {
+	// Chromium 157, solid colors over black with a transparent shadow
+	// crossing a raster tile. Clamping exactly at the outer texel center
+	// rounds these samples up to 177 and 129.
+	mut src := []u8{len: 32 * 32 * 4}
+	for i in 0 .. 32 * 32 {
+		src[i * 4] = 198
+		src[i * 4 + 1] = 203
+		src[i * 4 + 3] = 255
+	}
+	mut dst := []u8{len: src.len}
+	for c, sigma in [f32(1.25), 1.5] {
+		assert document_color_blur(src.data, 32, 32, 128, dst.data, sigma, 8, 8, 16, 16,
+			subset: true) == 1
+		for edge in [9 - c, 22 + c] {
+			for p in [(edge * 32 + 16) * 4, (16 * 32 + edge) * 4] {
+				assert dst[p + c] == [176, 128][c], 'sigma=${sigma} edge=${edge} got=${dst[p + c]}'
+			}
+		}
+	}
+}
+
+fn test_single_texel_blur_subset_samples_only_the_texel_center() {
+	mut src := []u8{len: 16 * 16 * 4}
+	center := (8 * 16 + 8) * 4
+	for i in 0 .. 16 * 16 {
+		src[i * 4 + 1] = 255
+		src[i * 4 + 3] = 255
+	}
+	src[center] = 255
+	src[center + 1] = 0
+	mut dst := []u8{len: src.len}
+	assert document_color_blur(src.data, 16, 16, 64, dst.data, 1.5, 8, 8, 1, 1,
+		subset: true) == 1
+	// Each axis contributes the center weight of the 1.5px kernel.
+	assert dst[center] == 18
+	assert dst[center + 3] == 18
+	for i in 0 .. 16 * 16 {
+		assert dst[i * 4 + 1] == 0
+	}
+}

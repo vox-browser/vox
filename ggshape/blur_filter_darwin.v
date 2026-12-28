@@ -22,8 +22,7 @@ struct C.VoxBlurPass {
 mut:
 	matrices voidptr
 	matrix_count i32
-	subset_start i32
-	subset_end i32
+	subset [4]i32
 }
 
 // The mask and color filters use the same sequence of half-size steps,
@@ -86,7 +85,7 @@ pub fn composite_document_colors(pixels &u8, width i32, height i32, matrices [][
 		return 0
 	}
 	pairs := [56]f32{}
-	pass := C.VoxBlurPass{width, height, 0, 0, [f32(1), 1, 0, 0]!, matrices.data, i32(matrices.len), 0, 0}
+	pass := C.VoxBlurPass{width, height, 0, 0, [f32(1), 1, 0, 0]!, matrices.data, i32(matrices.len), [4]i32{}}
 	return C.vox_filter_passes(pixels, width, height, width * 4, pixels, &pairs[0], &pass, 1, 4,
 		backdrop, backdrop_pitch)
 }
@@ -128,16 +127,18 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	radius := color_blur_kernel_radius(sigma)
 	pairs, count := color_blur_kernel(sigma, radius)
 	if radius <= 2 {
-		passes << C.VoxBlurPass{width, height, i32(count), 2, identity, unsafe { nil }, 0, 0, 0}
+		passes << C.VoxBlurPass{width, height, i32(count), 2, identity, unsafe { nil }, 0, [4]i32{}}
 	} else if !wide {
-		passes << C.VoxBlurPass{width, height, i32(count), 0, identity, unsafe { nil }, 0, 0, 0}
-		passes << C.VoxBlurPass{width, height, i32(count), 1, identity, unsafe { nil }, 0, 0, 0}
+		passes << C.VoxBlurPass{width, height, i32(count), 0, identity, unsafe { nil }, 0, [4]i32{}}
+		passes << C.VoxBlurPass{width, height, i32(count), 1, identity, unsafe { nil }, 0, [4]i32{}}
 		if rows.subset {
 			ink := stages[0]
-			passes[0].subset_start = ink.ink_x
-			passes[0].subset_end = ink.ink_x + ink.ink_width
-			passes[1].subset_start = ink.ink_y
-			passes[1].subset_end = ink.ink_y + ink.ink_height
+			right := ink.ink_x + ink.ink_width
+			bottom := ink.ink_y + ink.ink_height
+			passes[0].subset = [ink.ink_x, ink.ink_y, right, bottom]!
+			// The horizontal pass has spread the ink across the kernel
+			// radius on both sides before the vertical pass samples it.
+			passes[1].subset = [ink.ink_x - i32(radius), ink.ink_y, right + i32(radius), bottom]!
 		}
 	} else {
 		mut mapping := identity
@@ -148,12 +149,12 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 			passes[first].matrices = stage.input_matrices.data
 			passes[first].matrix_count = i32(stage.input_matrices.len)
 		}
-		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping, unsafe { nil }, 0, 0, 0}
+		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping, unsafe { nil }, 0, [4]i32{}}
 	}
 	// Full-resolution blurs resolve to bytes before compositing the two
 	// shadow layers. Wide blurs already end in a separate resample.
 	if rows.backdrop != unsafe { nil } && !wide {
-		passes << C.VoxBlurPass{width, height, 0, 0, identity, unsafe { nil }, 0, 0, 0}
+		passes << C.VoxBlurPass{width, height, 0, 0, identity, unsafe { nil }, 0, [4]i32{}}
 	}
 	passes[passes.len - 1].matrices = rows.matrices.data
 	passes[passes.len - 1].matrix_count = i32(rows.matrices.len)
@@ -202,15 +203,15 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 			mapping[2] = mapping[2] * previous[0] + previous[2]
 			mapping[3] = mapping[3] * previous[1] + previous[3]
 		}
-		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, mapping, unsafe { nil }, 0, 0, 0}
+		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, mapping, unsafe { nil }, 0, [4]i32{}}
 		current, x, y = next, nx, ny
 		steps--
 	}
 	// The reduced sigma is 4, so the kernel extends 12 texels per side.
 	pad := i32(12)
 	w, h := 2 * (i32(x) + pad), 2 * (i32(y) + pad)
-	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, -f32(pad), -f32(pad)]!, unsafe { nil }, 0, 0, 0}
-	passes << C.VoxBlurPass{w, h, count, 1, [f32(1), 1, 0, 0]!, unsafe { nil }, 0, 0, 0}
+	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, -f32(pad), -f32(pad)]!, unsafe { nil }, 0, [4]i32{}}
+	passes << C.VoxBlurPass{w, h, count, 1, [f32(1), 1, 0, 0]!, unsafe { nil }, 0, [4]i32{}}
 	return [current, current, x + pad - cx * current, y + pad + (f32(output_y) - cy) * current]!
 }
 
