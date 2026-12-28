@@ -51,3 +51,26 @@ fn test_simple_tag_fallback_does_not_consume_partial_input() {
 	assert t.next_tree_token(.yes) == none
 	assert t.current_offset == 5
 }
+
+fn test_discovery_simple_tags_match_state_machine() {
+	for markup in [
+		'<div data-tag="<link href=wrong.css>" id="first" id="last"></div>',
+		'<img data-img=unquoted src="x&amp;y"><link href="real.css" rel="stylesheet">',
+		'<a data-x="😀" class="c" href="a">x</a>\n<script src="b"></script>',
+		'<input data-id="α" data-id="β"><p data-x="a\nb">x</p>',
+		'<img data-broken="unfinished',
+	] {
+		mut reference := HTMLTokenizer.new_for_navigation_resource_discovery(markup)
+		mut actual := HTMLTokenizer.new_for_navigation_resource_discovery(markup)
+		for {
+			expected := reference.next_token_impl(.no) or { break }
+			token := actual.next_token() or { panic('missing discovery token') }
+			assert token == expected, markup
+			assert actual.current_offset == reference.current_offset
+			assert actual.prev_offset == reference.prev_offset
+			assert actual.source_positions == reference.source_positions
+			assert actual.last_emitted_start_tag_name == reference.last_emitted_start_tag_name
+			if token.is_end_of_file() { break }
+		}
+	}
+}

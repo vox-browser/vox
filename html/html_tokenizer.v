@@ -864,7 +864,16 @@ fn convert_numeric_control_code(code u32) u32 {
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#tokenization
+const simple_discovery_tags = os.getenv('VOX_SIMPLE_DISCOVERY_TAGS') != '0'
+const trace_discovery_tags = os.getenv('VOX_TRACE_DISCOVERY_TAGS') == '1'
+
 pub fn (mut t HTMLTokenizer) next_token() ?HTMLToken {
+	if t.omit_quoted_data_values && simple_discovery_tags && !retain_parser_work {
+		if token := t.consume_simple_tag() {
+			if trace_discovery_tags { eprintln('VOX_DISCOVERY_TAG offset=${t.current_offset}') }
+			return token
+		}
+	}
 	return t.next_token_impl(.no)
 }
 

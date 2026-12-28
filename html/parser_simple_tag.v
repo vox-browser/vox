@@ -19,7 +19,7 @@ fn (mut t HTMLTokenizer) consume_simple_tag() ?HTMLToken {
 	input := t.decoded_input
 	if t.state != .data || !t.input_stream_closed || t.aborted || t.blocked
 		|| t.queued_tokens.len != 0 || t.current_builder.len != 0 || t.source_positions.len != 1
-		|| t.omit_quoted_data_values || start + 2 >= input.len || input[start] != `<` {
+		|| start + 2 >= input.len || input[start] != `<` {
 		return none
 	}
 	closing := input[start + 1] == `/`
@@ -64,9 +64,17 @@ fn (mut t HTMLTokenizer) consume_simple_tag() ?HTMLToken {
 		token.attributes = []Attribute{cap: count}
 		for index in 0 .. count {
 			a := spans[index]
+			local_name := runes_to_string(input[a.name..a.equal])
+			// Discovery keeps names for duplicate and eligibility checks,
+			// but skips quoted data-* payloads just like the state machine.
+			value := if t.omit_quoted_data_values && local_name.starts_with('data-') {
+				''
+			} else {
+				runes_to_string(input[a.equal + 2..a.end - 1])
+			}
 			token.attributes << Attribute{
-				local_name:           runes_to_string(input[a.name..a.equal])
-				value:                runes_to_string(input[a.equal + 2..a.end - 1])
+				local_name:           local_name
+				value:                value
 				name_start_position:  Position{origin.line, col + a.name}
 				name_end_position:    Position{origin.line, col + a.equal}
 				value_start_position: Position{origin.line, col + a.equal + 1}
