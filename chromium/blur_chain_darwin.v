@@ -53,7 +53,9 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 		}
 		if passes > 16 { return 0 }
 	}
-	if support != pad || (!outer_blur && (shadows == 0 || backdrop != unsafe { nil })) {
+	// Only a final blur or color filter may blend into the document.
+	if support != pad || (!outer_blur && shadows == 0)
+		|| (backdrop != unsafe { nil } && operations.kind == 1) {
 		return 0
 	}
 	output_pitch := width * 4
@@ -155,13 +157,24 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		for begin > start && unsafe { operations[begin - 1].kind } != 0 {
 			begin--
 		}
-		if stop > begin && apply_blur_colors(pixels, width, height, bgra,
-			unsafe { operations + begin }, i32(stop - begin)) == 0 {
-			return none
+		if stop > begin {
+			if begin == start && backdrop != unsafe { nil } {
+				matrices := blur_color_matrices(unsafe { operations + begin }, stop - begin)?
+				if ggshape.composite_document_colors(pixels, width, height, matrices, backdrop,
+					backdrop_pitch) == 0 { return none }
+				break
+			}
+			// A resolved input can still be sampled on a reduced grid. Apply
+			// its color filters after interpolation, before the kernel runs.
+			if begin == start || bgra != 0 || stop == tile.count
+				|| !ggshape.color_blur_downsamples(unsafe { operations[begin - 1].first } * scale) {
+				if apply_blur_colors(pixels, width, height, bgra,
+					unsafe { operations + begin }, i32(stop - begin)) == 0 { return none }
+				stop = begin
+			}
 		}
 		if begin == start { break }
 		stages.clear()
-		stop = begin
 		for stop > start {
 			// A color filter between two reduced grids maps the sample
 			// read by the next blur, before that sample is stored as bytes.
@@ -219,20 +232,34 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 			left, right = ink_left - dx, ink_right + dx
 			top, bottom = ink_top - dy, ink_bottom + dy
 		}
-		// The outer color filters operate on the final upsampled value,
-		// before the backdrop is blended and before rounding to bytes.
+		// A full-resolution blur needs a byte input. When resolving a
+		// reduced grid for it, map the interpolated color before rounding.
+		// Only the last group of filters may see the actual backdrop.
 		mut matrices := [][20]f32{}
+		mut transparent := []u8{}
 		if remaining == 0 && stop > start && backdrop != unsafe { nil } {
 			matrices = blur_color_matrices(unsafe { operations + start }, stop - start) or { return none }
 			stop = start
+		} else if remaining > 0 && bgra == 0 && ggshape.color_blur_downsamples(stages[0].sigma) {
+			mut first := stop
+			for first > start && unsafe { operations[first - 1].kind } != 0 {
+				first--
+			}
+			if first < stop {
+				matrices = blur_color_matrices(unsafe { operations + first }, stop - first)?
+				transparent = []u8{len: int(width) * height * 4}
+				stop = first
+			}
 		}
 		if remaining == 0 {
 			if matrix := tint { matrices << matrix }
 		}
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
-			backdrop: if stop == start { backdrop } else { unsafe { &u8(nil) } }
-			backdrop_pitch: backdrop_pitch
+			backdrop: if stop == start { backdrop } else if transparent.len > 0 {
+				unsafe { &u8(transparent.data) }
+			} else { unsafe { &u8(nil) } }
+			backdrop_pitch: if stop == start { backdrop_pitch } else { width * 4 }
 			matrices: matrices
 		) == 0 {
 			return none

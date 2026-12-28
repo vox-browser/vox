@@ -3236,9 +3236,11 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	CFDataSetLength(data, w * h * 4);
 	uint8_t *output = CFDataGetMutableBytePtr(data);
 	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
-	// The outermost blur resolves its trailing color filters in the
-	// same pass when the underlying document pixels are available.
-	uint8_t *backdrop = !bgra && blurs && outer_blur < shadow_index && layer->operations[outer_blur].first * scale > 4
+	// Wide blurs and trailing color filters blend their final sample
+	// directly into the document when the destination is readable.
+	bool outer_color = layer->operations[0].kind == 2 || layer->operations[0].kind == 3;
+	bool wide = blurs && outer_blur < shadow_index && layer->operations[outer_blur].first * scale > 4;
+	uint8_t *backdrop = !bgra && (outer_color || wide)
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;

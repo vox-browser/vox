@@ -333,6 +333,43 @@ fn test_wide_blur_applies_opacity_before_rounding_and_compositing() {
 	}
 }
 
+fn test_chromium_trailing_opacity_blends_short_blurs_and_shadows_before_rounding() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	for shadow in [false, true] {
+		mut pixels := []u8{len: 16 * 16 * 4}
+		target := C.vox_test_begin_filtered_shape(pixels.data)
+		assert target != unsafe { nil }
+		C.native_begin_font_compositing_layer(16, 16)
+		C.native_draw_rounded_rect_srgb(0, 0, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0,
+			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(216, 225, 236, 255), 1, 0, 1)
+		for _ in 0 .. 4 {
+			C.native_begin_css_filter_layer(16, 16)
+			C.native_add_css_filter_operation(2, .37, f32(int(painting.ColorFilterType.opacity)), 0, gg.Color{})
+			if shadow {
+				C.native_add_css_filter_operation(1, 2, 3, 2, gg.rgba(39, 54, 120, 168))
+			} else {
+				C.native_add_css_filter_operation(0, 2, 0, 0, gg.Color{})
+			}
+			C.native_draw_rounded_rect_srgb(2, 2, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(35, 91, 240, 255), 1, 0, 1)
+			assert C.native_try_end_chromium_blur(0, 0, 832, 256, 1, 3) == 1
+		}
+		C.native_end_font_compositing_layer()
+		assert C.vox_test_end_filtered_shape(target) == 1
+		// Chromium's right edge. Rounding each layer before the blend can
+		// shift a channel by four levels after these four draws.
+		expected := if shadow { [[204, 213, 228], [134, 146, 183]] } else { [[183, 200, 236], [165, 187, 236]] }
+		for i, y in [2, 9] {
+			p := (y * 16 + 15) * 4
+			for c in 0 .. 3 {
+				assert math.abs(int(pixels[p + c]) - expected[i][c]) <= 1, 'shadow=${shadow} y=${y} channel=${c} actual=${pixels[p + c]}'
+			}
+			assert pixels[p + 3] == 255
+		}
+	}
+}
+
 fn test_chromium_drop_shadow_offsets_the_blurred_alpha_behind_the_source() {
 	env := filtered_shape_test_scale()
 	defer { env.restore() }

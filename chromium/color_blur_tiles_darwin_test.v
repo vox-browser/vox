@@ -261,6 +261,52 @@ fn test_skipped_resize_resolves_before_shadow_tint_and_composite() {
 	}
 }
 
+fn test_wide_blur_applies_saturation_to_resampled_shadow_pixels() {
+	// The first resize mixes the foreground with the blue shadow. Saturating
+	// and clamping each pixel before that mix loses six red levels at the edge.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 7},
+		C.NativeCSSFilterOperation{kind: 2, first: 2.5, second: f32(int(painting.ColorFilterType.saturate))},
+		C.NativeCSSFilterOperation{kind: 1, first: -3.25, second: 6.75, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+	]
+	mut dst := []u8{len: 130 * 118 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 130, 118, 0, ops.data, 3,
+		1, 33, 15, 16, 832, 256, 1, 3, dst.data) == 1
+	// Chromium over white for the split rectangle at (48,49).
+	for sample in [[98, 101, 225, 125, 149], [98, 100, 227, 114, 137], [80, 64, 145, 63, 138]] {
+		p := ((sample[1] - 16) * 130 + sample[0] - 15) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 2]) <= 1, 'channel=${c} actual=${dst[p + c]}'
+		}
+		assert dst[p + 3] == 255
+	}
+}
+
+fn test_wide_blur_resolves_opacity_into_the_next_full_resolution_blur() {
+	// The narrow blur takes a byte image. Apply opacity while upsampling the
+	// wide blur so the intermediate is rounded once and stays transparent.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 2},
+		C.NativeCSSFilterOperation{kind: 2, first: .6, second: f32(int(painting.ColorFilterType.opacity))},
+		C.NativeCSSFilterOperation{kind: 0, first: 7},
+		C.NativeCSSFilterOperation{kind: 1, first: 4.5, second: -3.25,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(168) / 255},
+	]
+	mut dst := []u8{len: 126 * 114 * 4}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 126, 114, 0, ops.data, 4,
+		1, 31, 17, 18, 832, 256, 1, 3, unsafe { nil }) == 1
+	for sample in [[126, 84, 251, 249, 250], [80, 64, 179, 151, 194], [104, 97, 242, 192, 192]] {
+		p := ((sample[1] - 18) * 126 + sample[0] - 17) * 4
+		for c in 0 .. 3 {
+			actual := int(dst[p + c]) + 255 - dst[p + 3]
+			assert math.abs(actual - sample[c + 2]) <= 1, 'channel=${c} actual=${actual}'
+		}
+	}
+}
+
 fn test_intermediate_color_filters_map_the_sample_read_by_the_next_wide_blur() {
 	// A 64x52 split rectangle at (48,49) with 30px of filter padding.
 	src := split_blur_rectangle()

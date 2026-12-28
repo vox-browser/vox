@@ -70,8 +70,21 @@ pub:
 	ink_y      i32
 	ink_width  i32
 	ink_height i32
-	// Color filters between wide blurs run at the first resampling step.
+	// Apply the preceding filters to the first resampled value.
 	input_matrices [][20]f32
+}
+
+// A merged shadow is already resolved. Apply any final color filters and
+// blend into the document in one draw, without another byte intermediate.
+pub fn composite_document_colors(pixels &u8, width i32, height i32, matrices [][20]f32,
+	backdrop &u8, backdrop_pitch i32) i32 {
+	if backdrop == unsafe { nil } || matrices.len == 0 || C.pthread_main_np() == 0 {
+		return 0
+	}
+	pairs := [56]f32{}
+	pass := C.VoxBlurPass{width, height, 0, 0, [f32(1), 1, 0, 0]!, matrices.data, i32(matrices.len)}
+	return C.vox_filter_passes(pixels, width, height, width * 4, pixels, &pairs[0], &pass, 1, 4,
+		backdrop, backdrop_pitch)
 }
 
 // All channels use the same weights, so the byte order may be RGBA or BGRA.
@@ -93,12 +106,12 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 		|| C.pthread_main_np() == 0 {
 		return 0
 	}
-	for i, stage in stages {
+	for stage in stages {
 		if !(stage.sigma >= .03 && stage.sigma <= 64) || stage.ink_x < 0 || stage.ink_y < 0
-			|| (i == 0 && stage.input_matrices.len > 0)
 			|| stage.ink_width <= 0 || stage.ink_height <= 0
 			|| stage.ink_width > width - stage.ink_x || stage.ink_height > height - stage.ink_y
-			|| ((stages.len > 1 || output_height != height) && !color_blur_downsamples(stage.sigma)) {
+			|| ((stages.len > 1 || output_height != height || stage.input_matrices.len > 0)
+			&& !color_blur_downsamples(stage.sigma)) {
 			return 0
 		}
 	}
