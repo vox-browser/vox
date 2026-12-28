@@ -63,6 +63,8 @@ pub struct ColorBlurRows {
 pub:
 	// Constrain bilinear taps to the requested subset of a shared input.
 	subset bool
+	// Position of the first resize's crop in that shared input.
+	subset_offset [2]i32
 	// A draw clips the reduced texture to the requested tile before
 	// positioning it. A zero span selects the whole axis.
 	draw_bounds [4]i32
@@ -192,9 +194,9 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 }
 
 // The first resize has a one-texel transparent border on both surfaces.
-// The shader subtracts the source border after interpolation because
-// only the ink is uploaded.
-fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
+// Interpolate in the shared source's coordinates, including the border.
+// The shader subtracts the crop origin because only the ink is uploaded.
+fn blur_resize_axis(length i32, scale f32, extent f32, origin i32) (f32, f32) {
 	half := f32(length) * .5
 	edge := half * scale
 	forward := edge / half
@@ -202,7 +204,8 @@ fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
 	// Invert the translation separately, then map the destination edges
 	// at 1 and 1 + 2*extent. Cancelling the border before rounding can
 	// move samples across a bilinear rounding boundary on the whole quad.
-	offset := (edge + forward - extent - 1) * inverse
+	shift := forward * f32(origin)
+	offset := (edge + shift - extent - 1) * inverse
 	far := (2 * extent + 1) * inverse
 	return inverse + offset, far + offset
 }
@@ -237,9 +240,12 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		nx := blur_grid_half_extent(stage.ink_width, next)
 		ny := blur_grid_half_extent(stage.ink_height, next)
 		mut mapping := [ratio, ratio, x - nx * ratio, y - ny * ratio]!
+		mut subset := [4]i32{}
 		if framed {
-			left, right := blur_resize_axis(stage.ink_width, next, nx)
-			top, bottom := blur_resize_axis(stage.ink_height, next, ny)
+			subset[0] = rows.subset_offset[0] + border
+			subset[1] = rows.subset_offset[1] + border
+			left, right := blur_resize_axis(stage.ink_width, next, nx, subset[0])
+			top, bottom := blur_resize_axis(stage.ink_height, next, ny, subset[1])
 			mapping = [left, top, right, bottom]!
 		} else if passes.len == 0 {
 			mapping[2] -= stage.ink_x
@@ -252,7 +258,7 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		}
 		direction := if framed { i32(C.VOX_BLUR_RESIZE) } else { i32(0) }
 		passes << C.VoxBlurPass{(i32(nx) + border) * 2, (i32(ny) + border) * 2,
-			0, direction, mapping, unsafe { nil }, 0, [4]i32{}}
+			0, direction, mapping, unsafe { nil }, 0, subset}
 		current, x, y = next, nx, ny
 		steps--
 	}

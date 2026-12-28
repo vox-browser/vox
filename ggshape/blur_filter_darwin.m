@@ -92,10 +92,11 @@ static bool vox_shadow_make_pipeline(VoxFilterPipeline pipeline) {
           @"Corner v;v.p=float4(i<2?-extent.x:extent.x,i%2?-extent.y:extent.y,0,1);"
           @"v.uv=float2(i<2?bounds.x:bounds.z,i%2?bounds.w:bounds.y);return v;}"
           @"fragment float4 filter_fragment(Corner v [[stage_in]],"
-          @"texture2d<float,access::sample> src [[texture(0)]],constant int& count [[buffer(3)]],"
+          @"texture2d<float,access::sample> src [[texture(0)]],constant BlurInfo& info [[buffer(2)]],"
+          @"constant int& count [[buffer(3)]],"
           @"constant float* matrices [[buffer(4)]]) {"
           @"constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::linear);"
-          @"return filter_colors(src.sample(s,v.uv-1.0f),matrices,count);}";
+          @"return filter_colors(src.sample(s,v.uv-float2(info.lo)),matrices,count);}";
     }
     NSError *error = nil;
     id<MTLLibrary> library = [vox_shadow_device newLibraryWithSource:[common stringByAppendingString:entry]
@@ -156,8 +157,8 @@ static bool vox_shadow_encode_render(id<MTLCommandBuffer> command, id<MTLTexture
     [enc setRenderPipelineState:(composite ? vox_blur_composite_pipeline : vox_shadow_render_pipeline)];
     [enc setFragmentBytes:mapping length:16 atIndex:0];
     [enc setFragmentBytes:pairs length:28 * 8 atIndex:1];
-    [enc setFragmentBytes:info length:6 * sizeof(int) atIndex:2];
   }
+  [enc setFragmentBytes:info length:6 * sizeof(int) atIndex:2];
   [enc setFragmentTexture:input atIndex:0];
   [enc setFragmentBytes:&count length:sizeof(count) atIndex:3];
   if (count) [enc setFragmentBytes:matrices length:count * 20 * sizeof(float) atIndex:4];

@@ -807,9 +807,25 @@ fn test_nearly_integral_blur_grid_keeps_the_translated_shadow_aligned() {
 	// Chromium 157, a 90x56 split rectangle at (675,347) on #fea.
 	// An extra texel on either edge of the reduced grid shifts the
 	// shadow and lowers green from 158 to 154 just outside the ink.
-	mut src := []u8{len: 90 * 56 * 4}
-	for i in 0 .. 90 * 56 {
-		rgba := if i % 90 < 45 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
+	check_split_blur_shadow(675, 347, 90, 56, 15, 56, 178,
+		[[672, 374, 154, 158, 202], [672, 375, 153, 157, 201], [673, 375, 149, 154, 204]])
+}
+
+fn test_fractional_resize_preserves_the_shared_shadow_crop_origin() {
+	// Chromium 157. At the first tile boundary the foreground starts
+	// 12 pixels below the mask input. Rebasing it lowers green to 208.
+	check_split_blur_shadow(369, 199, 63, 52, 7.359375, 34, 178,
+		[[375, 261, 223, 211, 171], [398, 255, 181, 167, 163], [406, 255, 209, 171, 144]])
+	// At the next boundary the source itself limits the offset to six.
+	// A transparent shadow isolates the rounding of the foreground.
+	check_split_blur_shadow(671, 486, 99, 78, 5.046875, 27, 0,
+		[[720, 562, 209, 161, 163], [720, 567, 238, 207, 167], [719, 564, 211, 181, 172]])
+}
+
+fn check_split_blur_shadow(x int, y int, w int, h int, sigma f32, pad int, alpha int, samples [][]int) {
+	mut src := []u8{len: w * h * 4}
+	for i in 0 .. w * h {
+		rgba := if i % w < w / 2 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
 		for c, value in rgba {
 			src[4 * i + c] = value
 		}
@@ -818,17 +834,18 @@ fn test_nearly_integral_blur_grid_keeps_the_translated_shadow_aligned() {
 	ops := [
 		C.NativeCSSFilterOperation{kind: 2, first: 1.6, second: contrast},
 		C.NativeCSSFilterOperation{kind: 1, first: -4, second: 5, third: 2,
-			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
-		C.NativeCSSFilterOperation{kind: 0, first: 15},
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(alpha) / 255},
+		C.NativeCSSFilterOperation{kind: 0, first: sigma},
 		C.NativeCSSFilterOperation{kind: 2, first: 1.4, second: contrast},
 		C.NativeCSSFilterOperation{kind: 2, first: .6, second: f32(int(painting.ColorFilterType.opacity))},
 	]
 	bg := [u8(255), 238, 170, 255]!
-	mut dst := []u8{len: 202 * 168 * 4, init: bg[index % 4]}
-	assert draw_document_blur_chain(src.data, 360, dst.data, 202, 168, 0, ops.data, 5,
-		1, 56, 619, 291, 832, 256, 1, 3, dst.data) == 1
-	for sample in [[672, 374, 154, 158, 202], [672, 375, 153, 157, 201], [673, 375, 149, 154, 204]] {
-		p := ((sample[1] - 291) * 202 + sample[0] - 619) * 4
+	width, height := w + 2 * pad, h + 2 * pad
+	mut dst := []u8{len: width * height * 4, init: bg[index % 4]}
+	assert draw_document_blur_chain(src.data, i32(w * 4), dst.data, i32(width), i32(height), 0,
+		ops.data, i32(ops.len), 1, i32(pad), i32(x - pad), i32(y - pad), 832, 256, 1, 3, dst.data) == 1
+	for sample in samples {
+		p := ((sample[1] - y + pad) * width + sample[0] - x + pad) * 4
 		for c in 0 .. 3 {
 			assert math.abs(int(dst[p + c]) - sample[c + 2]) <= 1
 		}
