@@ -304,22 +304,43 @@ pub fn sanitized_url_for_logging(url dom.URL) string {
 	return url.to_string()
 }
 
+// The translated loader has no log sink. Keep the old formatting path
+// for matched measurements without serializing URLs on ordinary loads.
+const retain_discarded_loader_logs = os.getenv('VOX_RETAIN_DISCARDED_LOADER_LOGS') == '1'
+const trace_loader_log_skips = os.getenv('VOX_TRACE_LOADER_LOG_SKIPS') == '1'
+
 fn log_request_start(request &LoadRequest) string {
+	if !retain_discarded_loader_logs {
+		if trace_loader_log_skips { eprintln('Vox skipped loader log: request_start') }
+		return ''
+	}
 	url := request.url() or { return '' }
 	return 'ResourceLoader: Starting load of: "${sanitized_url_for_logging(url)}"'
 }
 
 fn log_success(request &LoadRequest) string {
+	if !retain_discarded_loader_logs {
+		if trace_loader_log_skips { eprintln('Vox skipped loader log: success') }
+		return ''
+	}
 	url := request.url() or { return '' }
 	return 'ResourceLoader: Finished load of: "${sanitized_url_for_logging(url)}", Duration: ${request.load_time().milliseconds()}ms'
 }
 
 fn log_failure(request &LoadRequest, message string) string {
+	if !retain_discarded_loader_logs {
+		if trace_loader_log_skips { eprintln('Vox skipped loader log: failure') }
+		return ''
+	}
 	url := request.url() or { return message }
 	return 'ResourceLoader: Failed load of: "${sanitized_url_for_logging(url)}", Error: ${message}, Duration: ${request.load_time().milliseconds()}ms'
 }
 
 fn log_filtered_request(request &LoadRequest) string {
+	if !retain_discarded_loader_logs {
+		if trace_loader_log_skips { eprintln('Vox skipped loader log: filtered_request') }
+		return ''
+	}
 	url := request.url() or { return '' }
 	return 'ResourceLoader: Filtered request to: "${sanitized_url_for_logging(url)}"'
 }

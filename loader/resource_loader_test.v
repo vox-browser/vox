@@ -249,3 +249,24 @@ fn test_sanitized_url_for_logging_hides_data_payloads() {
 	assert sanitized_url_for_logging(dom.URL{value: 'data:text/plain,secret'}) == '[data URL]'
 	assert sanitized_url_for_logging(dom.URL{value: 'https://example.test/a'}) == 'https://example.test/a'
 }
+
+fn test_missing_response_keeps_error_and_timer_without_log_formatting() {
+	mut resource_loader := initialize()
+	mut request := load_request_for('https://missing-image.test/image.webp')
+	request.set_destination(.image)
+	assert request.started_at == none
+	result := resource_loader.load(mut request)
+	assert !result.success
+	assert result.error_message? == 'Failed to start network request'
+	assert result.protocol == 'https'
+	assert request.started_at != none
+	assert resource_loader.pending_loads() == 0
+	if retain_discarded_loader_logs {
+		assert log_failure(request, 'missing').contains('Error: missing')
+	} else {
+		assert log_request_start(request) == ''
+		assert log_success(request) == ''
+		assert log_failure(request, 'missing') == ''
+		assert log_filtered_request(request) == ''
+	}
+}
