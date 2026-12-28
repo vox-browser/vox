@@ -8,6 +8,7 @@ import painting
 fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_filters() {
 	for style in [
 		'background-image:none',
+		'border:2px solid;padding:3px;clip-path:inset(10%);background:linear-gradient(currentColor,red)',
 		'transform:translateX(2px);background-image:none',
 		'filter:none;backdrop-filter:none',
 		'background-image:none;filter:brightness(50%);backdrop-filter:blur(3px)',
@@ -26,8 +27,9 @@ fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_fil
 		state := document_layout_result(document)?.state
 		styled := node.as_node_with_style() or { panic('missing styled target') }
 		used := state.try_get(styled) or { panic('missing used target') }
-		assert used.border_box_width().to_double() == 80
-		assert used.border_box_height().to_double() == 40
+		extra := if style.contains('clip-path:') { 10.0 } else { 0.0 }
+		assert used.border_box_width().to_double() == 80 + extra
+		assert used.border_box_height().to_double() == 40 + extra
 		computed := node.computed_values()
 		expected_filters := computed.filter().has_filters() || computed.backdrop_filter().has_filters()
 		assert computed.has_paint_filters() == expected_filters
@@ -40,6 +42,12 @@ fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_fil
 			y:      position.y().to_double() - used.padding_top.to_double() - used.border_top.to_double()
 			width:  used.border_box_width().to_double()
 			height: used.border_box_height().to_double()
+		}
+		if style.contains('clip-path:') {
+			clip := box.clips().clip_path or { panic('missing inset clip') }
+			assert !clip.contains(painting.Point{bounds.x + 8, bounds.y + 25})
+			assert clip.contains(painting.Point{bounds.x + 10, bounds.y + 25})
+			assert !clip.contains(painting.Point{bounds.x + 82, bounds.y + 25})
 		}
 		if style.contains('gradient(') {
 			actual_gradient := box.decorations().background_gradient or { panic('missing painted gradient') }

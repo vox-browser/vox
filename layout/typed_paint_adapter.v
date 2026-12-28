@@ -4223,7 +4223,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	text_color = computed.color()
 	image_demand := background_image_demand(computed)
 	has_filters := paint_box_has_filters(computed)
-	mut color_context := paint_color_context_for_box(node, has_filters, text_color, image_demand)
+	color_context := paint_color_context_for_box(node, has_filters, text_color, image_demand)
 	mut paint_element := element
 	if paint_element == none && node.is_generated_for_pseudo_element() {
 		paint_element = painted_owner_element(node)
@@ -4255,8 +4255,6 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		painting.ResolvedCSSFilter{}
 	}
 	if styled_element := paint_element {
-		text_color = computed.color()
-		color_context.current_color = text_color
 		background_color = computed.background_color()
 		border_colors, border_styles = computed_border_paint(computed)
 		border_color = border_colors.top
@@ -4279,7 +4277,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 			shadow = shadows[0]
 		}
 		if image_demand != .empty {
-			background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
+			background_gradient = computed_background_gradient(computed, border_box_bounds.width, border_box_bounds.height, color_context)
 			background_images = computed_background_image_layers(node, styled_element, computed, color_context)
 		}
 		if positioned {
@@ -4303,10 +4301,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 			}
 		}
 		clip_path = basic_shape_clip_path_for_box(node, computed, LayoutRect{
-			x: position.x().to_double() - used.padding_left.to_double() - used.border_left.to_double()
-			y: position.y().to_double() - used.padding_top.to_double() - used.border_top.to_double()
-			width: used.border_box_width().to_double()
-			height: used.border_box_height().to_double()
+			border_box_bounds.x, border_box_bounds.y, border_box_bounds.width, border_box_bounds.height,
 		})
 	}
 	accumulated_paint_transform := if affine_is_compact_identity(ancestor_paint_transform) {
@@ -4760,12 +4755,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 			}
 		}
 		fieldset_paintable = painting.FieldSetPaintable{
-			border_rect: painting.Rect{
-				x: position.x().to_double() - used.padding_left.to_double() - used.border_left.to_double()
-				y: position.y().to_double() - used.padding_top.to_double() - used.border_top.to_double()
-				width: used.border_box_width().to_double()
-				height: used.border_box_height().to_double()
-			}
+			border_rect: border_box_bounds
 			css_border_top: used.border_top.to_double()
 			legend_margin_box_height: legend_margin_box_height
 			legend_border_rect: legend_border_rect
