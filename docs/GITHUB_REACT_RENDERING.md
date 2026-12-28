@@ -8337,3 +8337,78 @@ constructor mismatch lacks uses-this-from-environment.
 Smoke passed 8/11, with inline-node, ordered-list and text-decorations
 still failing (exit and guard 1). Local evidence is in
 `docs/performance/github-libjs-20261228-0730.json`.
+
+### Rejected direct namespace binding reads on 28 December 2026
+
+`ed15a619d` read initialized live bindings without entering the native
+getter. `40b8b740d` restored the implementation and retained the stack
+limit and live alias test. All timings below describe the experiment.
+The pinned parallel production build used 33 C units at dirty head
+`ed15a619d`, inputs `046099df9827b4f7`, executable `b756718e8ac3a3cf`.
+Separate `VOX_LIBJS_TRACE_NAMESPACE_GETTERS=1` probes recorded 17,668
+direct values versus 18,402 getter calls in the control. LibJS executed
+generations 1118 and 1101 with persistent caching, zero native cache
+hits and no JavaScriptCore context.
+
+`measure_load_parallelism.py --js-engine libjs --windowed --repeat 7
+--control-env VOX_LIBJS_DIRECT_NAMESPACE_VALUES=0` alternated fresh
+launches through hydrated PNG. At 2× without extra settle the experiment
+lost six pairs. Median elapsed rose from 3258 to 3358 ms and observed
+instructions from 28,699,289,100 to 28,723,176,446.
+
+| Namespace values | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 3355, 3358, 3412, 3283, 3324, 3382, 3439 | 28899460501, 28787379828, 28656740972, 28713253037, 28756377133, 28591947538, 28723176446 |
+| Control | 3263, 3163, 3518, 3247, 3258, 3194, 3349 | 28669034017, 28360693919, 29367269035, 28355288981, 28699289100, 28745974222, 28877826596 |
+
+At 1× with one second settle it won five pairs but median elapsed
+rose from 4388 to 4903 ms and instructions from 28,623,713,885 to
+28,804,611,485. All 28 captures were identical within each scale.
+Load ranged from about 77 to 102 on 18 CPUs. The results do not
+establish a speedup. These comparisons isolate the read switch,
+with the expanded property record present in both variants.
+
+| Namespace values | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 4185, 4670, 6798, 4903, 6090, 5213, 4277 | 28229830273, 28634001496, 29919729609, 28804611485, 30355020509, 28839174802, 28529960295 |
+| Control | 4388, 4359, 6955, 5667, 7162, 4341, 4313 | 28615337519, 28491345889, 30442641115, 29037059872, 31208719450, 28560422431, 28623713885 |
+
+`github_hydrated_render.py --vox-js-engine libjs --repeat 7` used
+Brave 159.1.101.67 (`d69e1b728d5b6412`, framework `ebc3bdf41591312c`),
+original-origin replay `d420582bd13144bc`, enabled scripts, fresh
+private profiles and HTTP caches, retained OS caches and one second
+settle. Binary, library, fixture and tool hashes were checked.
+Seven alternating pairs included startup, window setup and encoded
+1024×768 1× document PNG through Vox audit and teardown or Brave
+CDP delivery. Observed process-tree instructions are lower bounds
+excluding GPU and outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4140, 4259, 4293, 4177, 4282, 4217, 4202 | 27776843815, 27882084404, 27536145287, 28526979884, 27925743209, 27831443236, 27910159387 | 1, 1, 1, 0, 0, 0, 0 |
+| Brave | 3470, 2860, 2862, 2688, 2761, 2818, 2963 | 19887242349, 19726663142, 19629380682, 19630968253, 19635528171, 19557597864, 19436628713 | 3, 4, 3, 2, 2, 3, 0 |
+
+Vox lost all seven pairs. Medians were 4217 vs 2860 ms and
+27,882,084,404 vs 19,630,968,253 instructions, worst observed ratio
+1.468. Load ranged from 85.9 to 94.0. All content audits passed.
+Vox differed from reference `b0d22ce1f8ab25c9` by 67,316 pixels and
+Brave from `803c35a688c539cd` by 76,881–76,889. No acceptance.
+Browser exits were zero, comparison driver 1, Vox A/B drivers and
+enclosing guard 0. Live GitHub exited zero with LibJS generation
+1062, 75 modules, 36 rows, 54 commit links, README and latest commit,
+no native errors or JavaScriptCore context.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` on `libjs/module_graph_test.v`.
+Initial null and implicit optional pointer returns failed compilation
+(exit 1). Explicit conversion compiled. Both experimental settings
+and both restored getter settings passed with default GC, `-gc none`
+and `-prealloc -gc none` (compiler, test and guard exits zero, 3 GiB
+runtime guards). The restored implementation received focused checks
+only. `v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v
+--all` passed 99/100 (exit and guard 1), with the known missing
+uses-this-from-environment annotation on the classes.js Animal constructor.
+`compare_screenshots.sh` passed ten SVG checks (exit and guard 0).
+Smoke passed 8/11 with inline-node, ordered-list and text-decorations
+still failing (exit and guard 1). Local receipts are in
+`docs/performance/github-libjs-20261228-0757.json`.
