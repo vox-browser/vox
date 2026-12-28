@@ -338,26 +338,6 @@ pub fn (queue &TaskQueue) has_rendering_tasks() bool {
 	return false
 }
 
-const retain_turn_queue_scan = os.getenv('VOX_RETAIN_TURN_QUEUE_SCAN') == '1'
-const trace_turn_queue = os.getenv('VOX_TRACE_TURN_QUEUE') == '1'
-
-fn (mut queue TaskQueue) take_for_turn() ?&Task {
-	if !retain_turn_queue_scan && !queue.event_loop.execution_paused && queue.tasks.len > 0 {
-		first := queue.tasks[0]
-		if (!queue.event_loop.running_rendering_task || first.source != .rendering)
-			&& first.is_runnable() {
-			if trace_turn_queue { eprintln('vox turn queue front') }
-			return queue.dequeue()
-		}
-	}
-	// The general scan may cancel destroyed tasks. Preserve the original
-	// rule that it runs only when some task is eligible for this turn.
-	if queue.has_runnable_tasks() {
-		return queue.take_first_runnable()
-	}
-	return none
-}
-
 pub fn (mut queue TaskQueue) take_first_runnable() ?&Task {
 	if queue.event_loop.execution_paused {
 		return none
@@ -832,35 +812,37 @@ fn (mut event_loop EventLoop) process_turn(deadline i64, source TaskSource) bool
 		snapshot.finish()
 	}
 
-	mut queue := event_loop.task_queue_
-	if task := queue.take_for_turn() {
-		task_start_time := unsafe_shared_current_time_ms()
-		event_loop.currently_running_task_ = task
-		task.execute()
-		event_loop.currently_running_task_ = none
-		event_loop.perform_a_microtask_checkpoint()
-		if task.source() != .rendering {
-			duration_microseconds := u64((unsafe_shared_current_time_ms() - task_start_time) * 1000.0)
-			event_loop.rendering_scheduler_counters_.tasks_between_updates++
-			event_loop.rendering_scheduler_counters_.task_microseconds_between_updates += duration_microseconds
-			match task.source() {
-				.posted_message {
-					event_loop.rendering_scheduler_counters_.posted_message_tasks_between_updates++
-					event_loop.rendering_scheduler_counters_.posted_message_task_microseconds_between_updates += duration_microseconds
+	if event_loop.task_queue_.has_runnable_tasks() {
+		mut queue := event_loop.task_queue_
+		if task := queue.take_first_runnable() {
+			task_start_time := unsafe_shared_current_time_ms()
+			event_loop.currently_running_task_ = task
+			task.execute()
+			event_loop.currently_running_task_ = none
+			event_loop.perform_a_microtask_checkpoint()
+			if task.source() != .rendering {
+				duration_microseconds := u64((unsafe_shared_current_time_ms() - task_start_time) * 1000.0)
+				event_loop.rendering_scheduler_counters_.tasks_between_updates++
+				event_loop.rendering_scheduler_counters_.task_microseconds_between_updates += duration_microseconds
+				match task.source() {
+					.posted_message {
+						event_loop.rendering_scheduler_counters_.posted_message_tasks_between_updates++
+						event_loop.rendering_scheduler_counters_.posted_message_task_microseconds_between_updates += duration_microseconds
+					}
+					.timer_task {
+						event_loop.rendering_scheduler_counters_.timer_tasks_between_updates++
+						event_loop.rendering_scheduler_counters_.timer_task_microseconds_between_updates += duration_microseconds
+					}
+					.networking {
+						event_loop.rendering_scheduler_counters_.networking_tasks_between_updates++
+						event_loop.rendering_scheduler_counters_.networking_task_microseconds_between_updates += duration_microseconds
+					}
+					.dom_manipulation {
+						event_loop.rendering_scheduler_counters_.dom_manipulation_tasks_between_updates++
+						event_loop.rendering_scheduler_counters_.dom_manipulation_task_microseconds_between_updates += duration_microseconds
+					}
+					else {}
 				}
-				.timer_task {
-					event_loop.rendering_scheduler_counters_.timer_tasks_between_updates++
-					event_loop.rendering_scheduler_counters_.timer_task_microseconds_between_updates += duration_microseconds
-				}
-				.networking {
-					event_loop.rendering_scheduler_counters_.networking_tasks_between_updates++
-					event_loop.rendering_scheduler_counters_.networking_task_microseconds_between_updates += duration_microseconds
-				}
-				.dom_manipulation {
-					event_loop.rendering_scheduler_counters_.dom_manipulation_tasks_between_updates++
-					event_loop.rendering_scheduler_counters_.dom_manipulation_task_microseconds_between_updates += duration_microseconds
-				}
-				else {}
 			}
 		}
 	}
