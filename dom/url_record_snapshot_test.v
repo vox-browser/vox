@@ -69,3 +69,29 @@ fn test_url_snapshot_read_only_components_do_not_copy_the_parsed_path() {
 	}
 	assert sizeof(URL) <= 64
 }
+
+fn check_concurrent_url_snapshots(worker int) bool {
+	for i in 0 .. 256 {
+		// Alternate shared keys with independent insertions that grow the map.
+		path := if i % 2 == 0 { 'shared/${i}' } else { '${worker}/${i}' }
+		value := URL{value: 'HTTPS://URL-Worker.test:443/${path}'}
+		snapshot := value.parsed_snapshot() or { return false }
+		expected := 'https://url-worker.test/${path}'
+		if value.serialize() != expected || value.serialize_for_read() != expected {
+			return false
+		}
+		cached := value.existing_snapshot() or { return false }
+		if voidptr(snapshot) != voidptr(cached) { return false }
+	}
+	return true
+}
+
+fn test_url_snapshot_cache_handles_concurrent_readers_and_insertions() {
+	mut workers := []thread bool{}
+	for worker in 0 .. 8 {
+		workers << spawn check_concurrent_url_snapshots(worker)
+	}
+	for result in workers.wait() {
+		assert result
+	}
+}

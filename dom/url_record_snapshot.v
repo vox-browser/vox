@@ -13,6 +13,10 @@ struct URLRecordSnapshot {
 
 fn (u URL) existing_snapshot() ?&URLRecordSnapshot {
 	if u.record_ != unsafe { nil } && u.record_.source == u.value { return u.record_ }
+	// Image fetch workers and the document thread share this map. Only
+	// immutable snapshots can be read after releasing the lock.
+	dom_url_record_cache_mutex.lock()
+	defer { dom_url_record_cache_mutex.unlock() }
 	if cached := dom_url_record_cache[u.value] { return cached }
 	return none
 }
@@ -29,6 +33,11 @@ fn (u URL) parsed_snapshot() ?&URLRecordSnapshot {
 		source: url_snapshot_source(parsed, owned)
 		record: parsed
 	}
+	// Parse outside the lock. Another thread may have published this URL
+	// while we were parsing it.
+	dom_url_record_cache_mutex.lock()
+	defer { dom_url_record_cache_mutex.unlock() }
+	if cached := dom_url_record_cache[owned] { return cached }
 	dom_url_record_cache[owned] = snapshot
 	return snapshot
 }

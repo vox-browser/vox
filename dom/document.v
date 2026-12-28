@@ -17,6 +17,7 @@ import rand
 import math
 import os
 import strings
+import sync
 import time as vtime
 import highresolutiontime
 import httpcookie
@@ -47,6 +48,7 @@ pub:
 
 __global (
 	dom_all_navigables                          = []&Navigable{}
+	dom_url_record_cache_mutex                  = sync.new_mutex()
 	dom_url_record_cache                        = map[string]&URLRecordSnapshot{}
 	dom_xpath_bridge                            &XPathBridge
 	dom_custom_element_definition_lookup        CustomElementDefinitionLookupCallback
