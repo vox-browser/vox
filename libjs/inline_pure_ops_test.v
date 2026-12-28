@@ -88,3 +88,13 @@ fn test_inline_loose_nullish_comparisons_skip_coercion_and_keep_exceptions() {
 		&& inline_interpreter_dispatch { u64(7) } else { u64(0) }
 	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
 }
+
+fn test_strict_identity_with_mixed_cell_types_and_boxed_values() {
+	assert inline_pure_eval('
+		function same(a, b) { return a === b }
+		var s = Symbol("key"), o = { valueOf() { throw Error("coercion") } };
+		[same(o, o), same(o, {}), same(o, s), same(s, o),
+			same(s, s), same(s, Symbol("key")), same(s, "key"), same("key", s),
+			same(Object(s), s), same(o, 1n), same(1n, o)].join();
+	')! == 'true,false,false,false,true,false,false,false,false,false,false'
+}
