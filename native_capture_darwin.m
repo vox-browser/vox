@@ -3170,28 +3170,35 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	CGFloat scale = layer->scale;
 	// Operations wrap their inputs, so the last entry runs first.
 	if (!(scale >= 1 && scale == floor(scale))) return 0;
-	size_t blur = 0, outer_blur = 0;
+	// Chromium treats a Gaussian at or below 0.03 device pixels as an
+	// identity. Elide it before planning the grids so adjacent wide blurs
+	// stay on their reduced textures. Preserve the original for fallback.
+	NativeCSSFilterOperation operations[16];
+	size_t count = 0, blur = 0, outer_blur = 0, shadow_index = layer->operation_count;
 	int blurs = 0, pad = 0;
-	size_t shadow_index = layer->operation_count;
 	for (size_t i = 0; i < layer->operation_count; ++i) {
-		int kind = layer->operations[i].kind;
-		if (kind == 0) {
-			float radius = layer->operations[i].first * scale;
-			if (!(radius >= 0.03f && radius <= 64)) return 0;
+		NativeCSSFilterOperation op = layer->operations[i];
+		if (op.kind == 0) {
+			float radius = op.first * scale;
+			if (!(radius >= 0 && radius <= 64)) return 0;
+			if (radius <= 0.03f) continue;
 			pad += (int)ceilf(3 * radius);
-			if (!blurs) outer_blur = i;
-			blur = i;
+			if (!blurs) outer_blur = count;
+			blur = count;
 			blurs++;
-		} else if (kind == 1) {
-			if (shadow_index == layer->operation_count) shadow_index = i;
-			int extra = vox_document_shadow_padding(layer->operations + i, scale);
+		} else if (op.kind == 1) {
+			if (shadow_index == layer->operation_count) shadow_index = count;
+			float radius = op.third * scale;
+			if (radius >= 0 && radius <= 0.03f) op.third = 0;
+			int extra = vox_document_shadow_padding(&op, scale);
 			if (extra < 0) return 0;
 			pad += extra;
-		} else if (kind != 2 && kind != 3) return 0;
+		} else if (op.kind != 2 && op.kind != 3) return 0;
+		operations[count++] = op;
 	}
-	bool shadow = shadow_index < layer->operation_count;
+	bool shadow = shadow_index < count;
 	if (!blurs && !shadow) return 0;
-	float sigma = (blurs ? layer->operations[blur].first : layer->operations[shadow_index].third) * scale;
+	float sigma = (blurs ? operations[blur].first : operations[shadow_index].third) * scale;
 	CGAffineTransform ctm = CGContextGetCTM(layer->destination);
 	if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
 		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return 0;
@@ -3238,21 +3245,21 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
 	// Wide blurs and trailing color filters blend their final sample
 	// directly into the document when the destination is readable.
-	bool outer_color = layer->operations[0].kind == 2 || layer->operations[0].kind == 3;
-	bool wide = blurs && outer_blur < shadow_index && layer->operations[outer_blur].first * scale > 4;
+	bool outer_color = operations[0].kind == 2 || operations[0].kind == 3;
+	bool wide = blurs && outer_blur < shadow_index && operations[outer_blur].first * scale > 4;
 	uint8_t *backdrop = !bgra && (outer_color || wide)
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;
 	if (shadow || blurs > 1) {
 		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
-			output, w, h, bgra, layer->operations,
-			(int)layer->operation_count, (float)scale, pad,
+			output, w, h, bgra, operations,
+			(int)count, (float)scale, pad,
 			(int32_t)round(left - origin_x * scale), (int32_t)round(top - origin_y * scale),
 			tile_width, tile_height, columns, rows, backdrop);
 	} else {
 		uint8_t *source = pixels + top * pitch + left * 4;
-		int before = (int)(layer->operation_count - blur - 1);
+		int before = (int)(count - blur - 1);
 		uint8_t *copy = NULL;
 		if (before) {
 			// Color filters preserve transparent black. Only the cropped input
@@ -3265,12 +3272,12 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 			pitch = w * 4;
 		}
 		drawn = (!before || vox_apply_blur_colors(source, w, h, bgra,
-				layer->operations + blur + 1, before))
+				operations + blur + 1, before))
 			&& vox_document_color_blur(source, w, h, (int)pitch, output, sigma,
 				ink_x - left, ink_y - top, ink_width, ink_height,
 				(int32_t)round(top - origin_y * scale), tile_height, rows, backdrop,
-				layer->operations, backdrop ? (int)blur : 0)
-			&& (backdrop || !blur || vox_apply_blur_colors(output, w, h, bgra, layer->operations, (int)blur));
+				operations, backdrop ? (int)blur : 0)
+			&& (backdrop || !blur || vox_apply_blur_colors(output, w, h, bgra, operations, (int)blur));
 		free(copy);
 	}
 	CGDataProviderRef provider = drawn ? CGDataProviderCreateWithCFData(data) : NULL;

@@ -103,8 +103,8 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 			C.native_add_css_filter_operation(2, 1, f32(int(painting.ColorFilterType.brightness)), 0, gg.Color{})
 		}
 		if operations == 3 {
-			// A blur below the supported radius leaves the chain for Core Image.
-			C.native_add_css_filter_operation(0, .01, 0, 0, gg.Color{})
+			// A negative radius leaves the original chain for Core Image.
+			C.native_add_css_filter_operation(0, -1, 0, 0, gg.Color{})
 		}
 		C.native_draw_rounded_rect_srgb(4, 2, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
 			1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(255, 0, 0, 255), 1, 0, 1)
@@ -127,6 +127,38 @@ fn test_chromium_blur_keeps_nested_opacity_and_preserves_the_fallback_input() {
 			edge := (5 * 16 + 4) * 4
 			assert pixels[edge + 1] in [u8(165), 166, 167]
 			assert pixels[edge + 1] == pixels[edge + 2]
+		}
+	}
+}
+
+fn test_chromium_identity_blur_preserves_the_sampling_grid_and_shadow_offset() {
+	env := filtered_shape_test_scale()
+	defer { env.restore() }
+	for shadow in [false, true] {
+		mut baseline := []u8{}
+		for sigma in [f32(0), .01, .03, .031] {
+			mut pixels := []u8{len: 16 * 16 * 4, init: 255}
+			target := C.vox_test_begin_filtered_shape(pixels.data)
+			assert target != unsafe { nil }
+			C.native_begin_css_filter_layer(16, 16)
+			C.native_add_css_filter_operation(0, 5, 0, 0, gg.Color{})
+			if shadow {
+				C.native_add_css_filter_operation(1, 4.5, -3.25, sigma, gg.rgba(39, 54, 120, 168))
+			} else {
+				if sigma != 0 {
+					C.native_add_css_filter_operation(0, sigma, 0, 0, gg.Color{})
+				}
+				C.native_add_css_filter_operation(0, 7, 0, 0, gg.Color{})
+			}
+			C.native_draw_rounded_rect_srgb(2, 2, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 0, 0, 1, 0, 0, 0, 0, 0, 16, 16, gg.rgba(35, 91, 240, 255), 1, 0, 1)
+			assert C.native_try_end_chromium_blur(0, 0, 832, 256, 1, 3) == 1
+			assert C.vox_test_end_filtered_shape(target) == 1
+			if sigma == 0 {
+				baseline = pixels.clone()
+			} else {
+				assert (pixels == baseline) == (sigma <= f32(.03))
+			}
 		}
 	}
 }
