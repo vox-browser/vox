@@ -145,3 +145,39 @@ fn test_restyling_an_unshared_style_rewrites_its_snapshot_in_place() {
 	assert style.owns_computed_layout_cache(u64(voidptr(style)))
 	assert !copied.owns_computed_layout_cache(u64(voidptr(copied)))
 }
+
+fn test_layout_getters_follow_lazy_cache_without_materializing_defaults() {
+	style := computed_properties_with_initial_values()
+	view := unsafe { &ComputedValues(style) }
+	defaults := default_computed_layout_cache()
+	assert view.position() == defaults.computed_values_position_
+	assert view.writing_mode() == defaults.computed_values_writing_mode_
+	assert view.contain() == defaults.computed_values_contain_
+	assert view.continue_value() == defaults.computed_values_continue_
+	assert view.appearance() == defaults.computed_values_appearance_
+	assert view.isolation() == defaults.computed_values_isolation_
+	assert view.position() == .static_
+	assert view.writing_mode() == .horizontal_tb
+	assert style.computed_layout_cache_ == unsafe { nil }
+
+	mut writer := unsafe { &MutableComputedValues(style) }
+	writer.set_contain(Containment{ paint_containment: true })
+	writer.set_appearance(.textfield)
+	writer.set_isolation(.isolate)
+	writer.set_continue_value(.discard)
+	assert view.contain().paint_containment
+	assert view.appearance() == .textfield
+	assert view.isolation() == .isolate
+	assert view.continue_value() == .discard
+	writer.set_position(.absolute)
+	writer.set_writing_mode(.vertical_rl)
+	assert view.position() == .absolute
+	assert view.writing_mode() == .vertical_rl
+
+	style.share_computed_layout_cache()
+	copy := &ComputedProperties{ ...style }
+	mut other := unsafe { &MutableComputedValues(copy) }
+	other.set_position(.fixed)
+	assert unsafe { &ComputedValues(copy) }.position() == .fixed
+	assert view.position() == .absolute
+}

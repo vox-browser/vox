@@ -816,8 +816,12 @@ pub fn (values &ComputedValues) display_before_box_type_transformation() Display
 	return values.computed_layout_cache().computed_values_display_before_transformation_
 }
 
+// Keep frequent layout reads leaf functions in split C builds. For an
+// unresolved style these defaults mirror the zero-valued cache fields.
 pub fn (values &ComputedValues) position() Positioning {
-	return values.computed_layout_cache().computed_values_position_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_position_ }
+	return .static_
 }
 
 pub fn (values &ComputedValues) position_anchor() ?string {
@@ -837,7 +841,9 @@ pub fn (values &ComputedValues) direction() Direction {
 }
 
 pub fn (values &ComputedValues) writing_mode() WritingMode {
-	return values.computed_layout_cache().computed_values_writing_mode_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_writing_mode_ }
+	return .horizontal_tb
 }
 
 pub fn (values &ComputedValues) overflow_x() Overflow {
@@ -1254,7 +1260,9 @@ pub fn (values &ComputedValues) border_collapse() BorderCollapse {
 }
 
 pub fn (values &ComputedValues) contain() Containment {
-	return values.computed_layout_cache().computed_values_contain_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_contain_ }
+	return Containment{}
 }
 
 pub fn (values &ComputedValues) aspect_ratio() AspectRatio {
@@ -1302,7 +1310,9 @@ pub fn (values &ComputedValues) grid_auto_flow() GridAutoFlow {
 }
 
 pub fn (values &ComputedValues) appearance() Appearance {
-	return values.computed_layout_cache().computed_values_appearance_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_appearance_ }
+	return .none_
 }
 
 pub fn (values &ComputedValues) opacity() f32 {
@@ -1380,7 +1390,9 @@ pub fn (values &ComputedValues) block_ellipsis() BlockEllipsis {
 }
 
 pub fn (values &ComputedValues) continue_value() ContinueValue {
-	return values.computed_layout_cache().computed_values_continue_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_continue_ }
+	return .auto_
 }
 
 pub fn (values &ComputedValues) max_lines() ?int {
@@ -1415,7 +1427,9 @@ pub fn (values &ComputedValues) unicode_bidi() UnicodeBidi {
 }
 
 pub fn (values &ComputedValues) isolation() Isolation {
-	return values.computed_layout_cache().computed_values_isolation_
+	cache := values.computed_layout_cache_
+	if cache != unsafe { nil } { return cache.computed_values_isolation_ }
+	return .auto_
 }
 
 pub fn (values &ComputedValues) mix_blend_mode() MixBlendMode {
