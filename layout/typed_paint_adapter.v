@@ -363,12 +363,12 @@ fn paint_box_has_filters(values &css.ComputedValues) bool {
 		count := stdatomic.add_u64(&cached_filter_checks, 1)
 		if count % 1000 == 0 { eprintln('Vox cached filter checks: ${count}') }
 	}
-	return values.filter().has_filters() || values.backdrop_filter().has_filters()
+	return values.has_paint_filters()
 }
 
-fn paint_color_context_for_box(node &Node, computed &css.ComputedValues,
+fn paint_color_context_for_box(node &Node, has_filters bool,
 	current_color css.Color, demand BackgroundImageDemand) css.ColorResolutionContext {
-	if demand == .color_context || paint_box_has_filters(computed) {
+	if demand == .color_context || has_filters {
 		return color_resolution_context_for_typed_node(node, current_color)
 	}
 	return css.ColorResolutionContext{current_color: current_color}
@@ -4222,7 +4222,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	mut svg_mask := ?painting.SVGMaskVisualData(none)
 	text_color = computed.color()
 	image_demand := background_image_demand(computed)
-	mut color_context := paint_color_context_for_box(node, computed, text_color, image_demand)
+	has_filters := paint_box_has_filters(computed)
+	mut color_context := paint_color_context_for_box(node, has_filters, text_color, image_demand)
 	mut paint_element := element
 	if paint_element == none && node.is_generated_for_pseudo_element() {
 		paint_element = painted_owner_element(node)
@@ -4233,7 +4234,14 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		width: used.border_box_width().to_double()
 		height: used.border_box_height().to_double()
 	}
-	mut filter := resolved_css_filter_for_element(computed, color_context, paint_element, border_box_bounds)
+	// The diagnostic control checks raw properties instead of the layout
+	// snapshot, so preserve its independent filter resolution.
+	resolve_filters := has_filters || repeat_paint_style_checks
+	mut filter := if resolve_filters {
+		resolved_css_filter_for_element(computed, color_context, paint_element, border_box_bounds)
+	} else {
+		painting.ResolvedCSSFilter{}
+	}
 	if filter.has_svg_filters() && node.is_svg_graphics_box() && !node.is_svg_svg_box() {
 		to_page := svg_path_transform_to_page(node, state)
 		filter = filter.mapped_from_user_space(painting.Affine{to_page.a, to_page.b, to_page.c,
@@ -4241,7 +4249,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	}
 	// The backdrop belongs to the box's own painting, even when a visible
 	// descendant still records commands inside this box's effect node.
-	backdrop_filter := if computed.visibility() == .visible {
+	backdrop_filter := if resolve_filters && computed.visibility() == .visible {
 		resolve_css_filter(computed.backdrop_filter(), computed, color_context, paint_element, border_box_bounds, none)
 	} else {
 		painting.ResolvedCSSFilter{}
@@ -5170,7 +5178,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 						demand := background_image_demand(owner_computed)
 						if demand != .empty {
 							owner_color_context := paint_color_context_for_box(inline_owner,
-								owner_computed, owner_computed.color(), demand)
+								paint_box_has_filters(owner_computed), owner_computed.color(), demand)
 							background_images = computed_background_image_layers(inline_owner, owner,
 								owner_computed, owner_color_context)
 						}

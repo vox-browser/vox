@@ -43,6 +43,16 @@ fn (cache &ComputedLayoutCache) rare_data() &ComputedLayoutRareData {
 	return &initial_computed_layout_rare_data
 }
 
+// Paint needs only the presence of either list before resolving colors.
+// An absent rare snapshot has two empty lists, even on unresolved styles.
+pub fn (values &ComputedValues) has_paint_filters() bool {
+	cache := values.computed_layout_cache_
+	if cache == unsafe { nil } || cache.rare_data_ == unsafe { nil } { return false }
+	rare := cache.rare_data_
+	return rare.computed_values_filter_.has_filters()
+		|| rare.computed_values_backdrop_filter_.has_filters()
+}
+
 // Without a rare record, transforms, perspective, filters, masks and clips
 // are all initial. Check the remaining containing-block triggers in the same
 // snapshot. Position itself is handled by the absolute-positioning caller.
