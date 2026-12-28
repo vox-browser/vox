@@ -189,14 +189,17 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 }
 
 // Chromium's first resize maps a source with a one-texel transparent
-// border. Include that texel when rounding the transformed edge, then
-// remove it in source space since we upload only the ink rectangle.
+// border. Round both source endpoints before interpolation. The shader
+// removes the border after interpolation since only the ink is uploaded.
 fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
 	half := f32(length) * .5
 	edge := half * scale
 	forward := edge / half
 	inverse := f32(1) / forward
-	return inverse, (edge + forward - extent) * inverse - 1
+	// Keep the transformed origin in float, but round each endpoint only
+	// once. Adding the positive extent in float can lose a sampler phase.
+	origin := f64(edge + forward)
+	return f32((origin - extent) * inverse), f32((origin + extent) * inverse)
 }
 
 // The centered grid can include a partial texel beyond each ink edge.
@@ -217,6 +220,10 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 	cy := f32(stage.ink_y) + f32(stage.ink_height) * .5
 	mut x, mut y := cx, cy
 	mut current := f32(1)
+	// A fractional first resize draws inside a transparent one-texel
+	// frame. Half-size steps already sample exact texel boundaries.
+	framed := passes.len == 0 && steps == 1 && scale != .5
+	border := if framed { i32(1) } else { i32(0) }
 	for steps > 0 {
 		next := if steps > 1 { current * f32(.5) } else { scale }
 		ratio := current / next
@@ -225,24 +232,30 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		nx := blur_grid_half_extent(stage.ink_width, next)
 		ny := blur_grid_half_extent(stage.ink_height, next)
 		mut mapping := [ratio, ratio, x - nx * ratio, y - ny * ratio]!
-		if passes.len == 0 {
-			sx, tx := blur_resize_axis(stage.ink_width, next, nx)
-			sy, ty := blur_resize_axis(stage.ink_height, next, ny)
-			mapping = [sx, sy, tx, ty]!
+		if framed {
+			left, right := blur_resize_axis(stage.ink_width, next, nx)
+			top, bottom := blur_resize_axis(stage.ink_height, next, ny)
+			mapping = [left, top, right, bottom]!
+		} else if passes.len == 0 {
+			mapping[2] -= stage.ink_x
+			mapping[3] -= stage.ink_y
 		} else if current == 1 {
 			mapping[0] *= previous[0]
 			mapping[1] *= previous[1]
 			mapping[2] = mapping[2] * previous[0] + previous[2]
 			mapping[3] = mapping[3] * previous[1] + previous[3]
 		}
-		passes << C.VoxBlurPass{i32(nx) * 2, i32(ny) * 2, 0, 0, mapping, unsafe { nil }, 0, [4]i32{}}
+		direction := if framed { i32(C.VOX_BLUR_RESIZE) } else { i32(0) }
+		passes << C.VoxBlurPass{(i32(nx) + border) * 2, (i32(ny) + border) * 2,
+			0, direction, mapping, unsafe { nil }, 0, [4]i32{}}
 		current, x, y = next, nx, ny
 		steps--
 	}
 	// The reduced sigma is 4, so the kernel extends 12 texels per side.
 	pad := i32(12)
 	w, h := 2 * (i32(x) + pad), 2 * (i32(y) + pad)
-	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, -f32(pad), -f32(pad)]!, unsafe { nil }, 0, [4]i32{}}
+	origin := f32(border - pad)
+	passes << C.VoxBlurPass{w, h, count, 0, [f32(1), 1, origin, origin]!, unsafe { nil }, 0, [4]i32{}}
 	passes << C.VoxBlurPass{w, h, count, 1, [f32(1), 1, 0, 0]!, unsafe { nil }, 0, [4]i32{}}
 	// Only the final draw places the padded texture on the device's
 	// subpixel grid. An intermediate blur still samples the original map.

@@ -140,6 +140,33 @@ fn test_first_resize_includes_transparent_border_in_fractional_edge_rounding() {
 	assert dst[left] == 139
 }
 
+fn test_fractional_resize_interpolates_across_both_triangles() {
+	// Chromium 157, a 99x65 rectangle of repeating one-pixel stripes.
+	// At this sampler boundary the two halves of the quad round differently.
+	colors := [u32(0xffffff), 0, 0x62b5fc, 0xd52a02]
+	mut src := []u8{len: 160 * 104 * 4}
+	for y in 0 .. 65 {
+		for x in 0 .. 99 {
+			p := ((20 + y) * 160 + 31 + x) * 4
+			color := colors[x % colors.len]
+			src[p] = u8(color >> 16)
+			src[p + 1] = u8(color >> 8)
+			src[p + 2] = u8(color)
+			src[p + 3] = 255
+		}
+	}
+	mut dst := []u8{len: src.len}
+	assert document_color_blur(src.data, 160, 104, 640, dst.data, 7.359375, 31, 20, 99, 65) == 1
+	for i, y in [45, 59] {
+		p := (y * 160 + 75) * 4
+		assert dst[p + 1] == 121 + i
+		assert dst[p + 2] == 129 + i
+	}
+	// Rounding the far endpoint before the inverse scale yields 128.
+	assert document_color_blur(src.data, 160, 104, 640, dst.data, 5.015625, 31, 20, 99, 65) == 1
+	assert dst[(52 * 160 + 64) * 4 + 2] == 127
+}
+
 fn test_color_blur_rounds_each_resize_from_the_original_extent() {
 	// A 22px square first scales to 11px on a centered 12px grid.
 	// Including the extra texel in the next resize raises the center
