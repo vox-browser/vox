@@ -6,7 +6,29 @@ import libjs
 import os
 
 const owned_lookup_keys = os.getenv('VOX_LIBJS_OWNED_DOM_KEYS') == '1'
+const short_attribute_queries = os.getenv('VOX_LIBJS_SHORT_ATTRIBUTE_QUERIES') != '0'
 const trace_short_lookups = os.getenv('VOX_LIBJS_TRACE_SHORT_LOOKUPS') == '1'
+
+// Accept only [name] or [name="value"] with a restricted ASCII alphabet.
+// An invalid or more complex suffix must reach the CSS parser even when
+// the type selector cannot match (e.g. a comma can add another subject).
+fn simple_attribute_suffix(s string) bool {
+	if s.len < 3 || s[0] != `[` || s[1] < `a` || s[1] > `z` || s[s.len - 1] != `]` { return false }
+	mut i := 2
+	for i < s.len - 1 {
+		c := s[i]
+		if c == `=` { break }
+		if (c < `a` || c > `z`) && (c < `0` || c > `9`) && c != `-` && c != `_` { return false }
+		i++
+	}
+	if i == s.len - 1 { return true }
+	if i + 4 > s.len || s[i + 1] != `"` || s[s.len - 2] != `"` { return false }
+	for j in i + 2 .. s.len - 2 {
+		c := s[j]
+		if (c < `a` || c > `z`) && (c < `A` || c > `Z`) && (c < `0` || c > `9`) && c != `-` && c != `_` { return false }
+	}
+	return true
+}
 
 // Only borrow bytes for synchronous comparisons. Never pass the temporary
 // key into a parser, a cache insertion, or a callback.
@@ -18,15 +40,27 @@ fn short_tag_query(value libjs.Value, root &dom.Node, match_self bool) ?bool {
 	if length <= 0 { return none }
 	// This subset is always a single unqualified type selector. Lowercase
 	// ASCII compares exactly in both HTML and XML. Leave escapes, namespace
-	// prefixes, compound selectors and syntax errors to the CSS parser.
+	// prefixes and syntax errors to the CSS parser. A simple attribute
+	// suffix only narrows the subject, so it can prove misses, never hits.
+	mut tag_length := length
 	for i in 0 .. length {
 		c := buffer[i]
 		if c >= `a` && c <= `z` { continue }
+		if i > 0 && c == `[` && short_attribute_queries {
+			if !simple_attribute_suffix(unsafe { tos(&buffer[i], length - i) }) { return none }
+			tag_length = i
+			break
+		}
 		if i == 0 || (c != `-` && (c < `0` || c > `9`)) { return none }
 	}
-	tag := unsafe { tos(&buffer[0], length) }
+	tag := unsafe { tos(&buffer[0], tag_length) }
 	if match_self {
 		element := root.as_element() or { return none }
+		if tag_length != length {
+			if element.local_name() == tag { return none }
+			if trace_short_lookups { eprintln('VOX_SHORT_LOOKUP attribute_matches') }
+			return false
+		}
 		if trace_short_lookups { eprintln('VOX_SHORT_LOOKUP matches') }
 		return element.local_name() == tag
 	}
@@ -37,7 +71,10 @@ fn short_tag_query(value libjs.Value, root &dom.Node, match_self bool) ?bool {
 		if (!root.is_document() && !root.is_connected())
 			|| root.document().has_seen_element_local_name(tag) { return none }
 	}
-	if trace_short_lookups { eprintln('VOX_SHORT_LOOKUP querySelector') }
+	if trace_short_lookups {
+		if tag_length != length { eprintln('VOX_SHORT_LOOKUP attribute_querySelector') }
+		else { eprintln('VOX_SHORT_LOOKUP querySelector') }
+	}
 	return false
 }
 

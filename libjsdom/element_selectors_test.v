@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjsdom
 
+import dom
 import html
 import libjs
 
@@ -69,4 +70,24 @@ fn test_repeated_tag_lookup_rechecks_descendants_and_registry_after_mutations() 
 	assert selector_eval(mut vm, 'var root=document.querySelector("main"),tag="x-repeated",registry=new CustomElementRegistry();!root.matches(tag)&&root.querySelector(tag)===null&&registry.get(tag)===undefined')!.as_bool()
 	assert selector_eval(mut vm, 'class Repeated extends HTMLElement{};registry.define(tag,Repeated);var child=document.createElement(tag);root.appendChild(child);root.querySelector(tag)===child&&child.matches(tag)&&registry.get(tag)===Repeated&&customElements.get(tag)===undefined')!.as_bool()
 	assert selector_eval(mut vm, 'root.removeChild(child);!root.matches("x-different")&&root.querySelector(tag)===null&&registry.get("x-different")===undefined&&registry.get(tag)===Repeated')!.as_bool()
+}
+
+fn test_short_attribute_queries_only_rule_out_absent_subjects() {
+	mut document := html.parse_document('<!doctype html><main><x-card data-id="a"></x-card></main>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert selector_eval(mut vm, 'var m=document.querySelector("main"),e=m.querySelector("x-card[data-id]");!m.matches("x-card[data-id]")&&e.matches(\'x-card[data-id="a"]\')&&!e.matches(\'x-card[data-id="b"]\')')!.as_bool()
+	assert selector_eval(mut vm, 'e.removeAttribute("data-id");!e.matches("x-card[data-id]")&&m.querySelector("x-card[data-id]")===null&&m.matches("other[id],main")')!.as_bool()
+	for suffix in ['[]', '[1]', '[x=]', '[x="]', '[x="a"]z', '[x="a"],main[y]', '[x] main[y]', '[x="a" i]'] {
+		key := libjs.Value.from_string(vm.create_string_from_str('absent' + suffix))
+		assert short_tag_query(key, document.as_node(), false) == none, suffix
+	}
+	if short_attribute_queries && !owned_lookup_keys && !dom.retain_unpruned_tag_queries {
+		for suffix in ['[id]', '[data-id=""]', '[data-x="a-1_B"]'] {
+			key := libjs.Value.from_string(vm.create_string_from_str('absent' + suffix))
+			assert short_tag_query(key, document.as_node(), false) == ?bool(false)
+		}
+	}
 }
