@@ -175,9 +175,10 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 					backdrop_pitch) == 0 { return none }
 				break
 			}
-			// A resolved input can still be sampled on a reduced grid. Apply
-			// its color filters after interpolation, before the kernel runs.
-			if begin == start || bgra != 0 || stop == tile.count
+			// The first resize samples the original layer just like any
+			// intermediate texture. Apply its color filters to the interpolated
+			// sample before writing the reduced grid to bytes.
+			if begin == start || bgra != 0
 				|| !ggshape.color_blur_downsamples(unsafe { operations[begin - 1].first } * scale) {
 				if apply_blur_colors(pixels, width, height, bgra,
 					unsafe { operations + begin }, i32(stop - begin)) == 0 { return none }

@@ -764,6 +764,45 @@ fn test_contrast_after_a_shadow_preserves_cropped_blur_edge_rounding() {
 	}
 }
 
+fn test_wide_blur_filters_the_first_interpolated_sample_before_rounding() {
+	// Chromium 157, a 63x39 rectangle at (369,55) on #fea. The first
+	// resize mixes opaque blue and translucent red at the split.
+	mut src := []u8{len: 63 * 39 * 4}
+	for i in 0 .. 63 * 39 {
+		rgba := if i % 63 < 31 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
+		for c, value in rgba {
+			src[4 * i + c] = value
+		}
+	}
+	before := src.clone()
+	saturate := C.NativeCSSFilterOperation{kind: 2, first: 2, second: f32(int(painting.ColorFilterType.saturate))}
+	blur := C.NativeCSSFilterOperation{kind: 0, first: 7}
+	opacity := C.NativeCSSFilterOperation{kind: 2, first: .78, second: f32(int(painting.ColorFilterType.opacity))}
+	contrast := C.NativeCSSFilterOperation{kind: 2, first: 1.6, second: f32(int(painting.ColorFilterType.contrast))}
+	shadow := C.NativeCSSFilterOperation{kind: 1, first: 3, second: 4,
+		red: f32(34) / 255, green: f32(102) / 255, blue: f32(51) / 255, alpha: f32(85) / 255}
+	// A prefiltered byte source loses four blue levels at the seam
+	// and two red levels at the top edge in both opacity cases.
+	chains := [[saturate, blur, contrast], [saturate, blur, opacity],
+		[saturate, shadow, blur, opacity]]
+	bg := [u8(255), 238, 170, 255]!
+	for case_id, sample in [[21, 401, 66, 203, 51, 195], [21, 396, 51, 218, 203, 188],
+		[25, 395, 50, 215, 205, 187]] {
+		ops := chains[case_id]
+		pad := sample[0]
+		w, h := 63 + 2 * pad, 39 + 2 * pad
+		mut dst := []u8{len: w * h * 4, init: bg[index % 4]}
+		assert draw_document_blur_chain(src.data, 252, dst.data, i32(w), i32(h), 0,
+			ops.data, i32(ops.len), 1, i32(pad), i32(369 - pad), i32(55 - pad),
+			832, 256, 1, 3, dst.data) == 1
+		p := ((sample[2] - 55 + pad) * w + sample[1] - 369 + pad) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 3]) <= 1, 'case=${case_id} channel=${c} got=${dst[p + c]}'
+		}
+	}
+	assert src == before
+}
+
 fn test_color_filter_before_blur_resolves_the_shadow_input_before_sampling() {
 	// contrast(1.3) blur(1.5px) drop-shadow(0 10px 2px #0369) saturate(2)
 	// The contrast pass resolves the input even where the two branches

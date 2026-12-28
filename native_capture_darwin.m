@@ -3228,9 +3228,12 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	top -= pad;
 	right += pad;
 	bottom += pad;
-	// Only the final resolve can be clipped to the canvas. A later blur
-	// can sample pixels spread past the edge by an earlier one.
-	if (blurs == 1 && !shadow) {
+	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
+	// The chain renderer can apply input colors while sampling a wide
+	// blur. It expects the full padded extent, even at canvas edges.
+	bool chain = shadow || blurs > 1 || (!bgra && sigma > 4 && blur + 1 < count
+		&& (right - left) * (bottom - top) <= 1024 * 1024);
+	if (!chain) {
 		left = MAX(0, left);
 		top = MAX(0, top);
 		right = MIN((int)width, right);
@@ -3242,7 +3245,6 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 	if (!data) return 0;
 	CFDataSetLength(data, w * h * 4);
 	uint8_t *output = CFDataGetMutableBytePtr(data);
-	int bgra = (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
 	// Wide blurs and trailing color filters blend their final sample
 	// directly into the document when the destination is readable.
 	bool outer_color = operations[0].kind == 2 || operations[0].kind == 3;
@@ -3251,7 +3253,7 @@ int32_t native_try_end_chromium_blur(double origin_x, double origin_y,
 		? native_blur_backdrop(layer->destination, color, width, height, left, top, w, h, output)
 		: NULL;
 	int drawn;
-	if (shadow || blurs > 1) {
+	if (chain) {
 		drawn = vox_document_blur_chain(pixels + ink_y * pitch + ink_x * 4, (int)pitch,
 			output, w, h, bgra, operations,
 			(int)count, (float)scale, pad,
