@@ -75,3 +75,39 @@ fn test_html_hint_dispatch_avoids_temporary_tag_strings() ! {
 		}
 	}
 }
+
+fn test_empty_hint_dispatch_tracks_alignment_mutations_and_link_state() ! {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	computer := StyleComputer.new(document)
+	for tag in ['div', 'p', 'h1', 'h6', 'span', 'strong', 'time'] {
+		mut element := document.create_element(tag)!
+		subject := dom.AbstractElement.new(element, none)
+		element.set_attribute_value('class', 'align')
+		assert html_hints_definitely_empty(element)
+		assert computer.cascade_presentational_hints(subject, []).len == 0
+		element.set_attribute_value('align', 'right')
+		hints := computer.cascade_presentational_hints(subject, [])
+		if tag in ['span', 'strong', 'time'] {
+			assert hints.len == 0
+		} else {
+			assert !html_hints_definitely_empty(element)
+			assert hints.len == 1
+			assert hints[0].property_id == .text_align
+			assert computer.cascade_presentational_hints(subject, [.width]).len == 0
+		}
+		element.remove_attribute('align')
+		assert html_hints_definitely_empty(element)
+	}
+	document.set_active_link_color(dom.Color{ r: 1, g: 2, b: 3, a: 255 })
+	mut anchor := document.create_element('a')!
+	anchor.set_attribute_value('href', '/')
+	anchor.set_being_activated(true)
+	assert !html_hints_definitely_empty(anchor)
+	assert computer.cascade_presentational_hints(dom.AbstractElement.new(anchor, none), []).len == 1
+	mut image := document.create_element('img')!
+	image.set_attribute_value('width', '123')
+	assert !html_hints_definitely_empty(image)
+	assert computer.cascade_presentational_hints(dom.AbstractElement.new(image, none), [.width]).len == 1
+}

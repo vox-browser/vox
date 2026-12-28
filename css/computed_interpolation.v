@@ -15319,8 +15319,36 @@ fn (s &StyleComputer) compute_cascaded_values_into(mut cascaded_properties Casca
 	s.compute_cascaded_values_with_hints(mut cascaded_properties, abstract_element, did_match_any_pseudo_element_rules, mode, matching_rule_set, logical_alias_mapping_context, properties_to_cascade, none)
 }
 
+const retain_empty_hint_dispatch = os.getenv('VOX_RETAIN_EMPTY_HINT_DISPATCH') == '1'
+const trace_empty_hint_dispatch = os.getenv('VOX_TRACE_EMPTY_HINT_DISPATCH') == '1'
+
+// Anchors are deliberately excluded: even without HTML-specific hints,
+// they may receive a legacy document link color.
+fn html_tag_without_hints(tag string) bool {
+	return tag in ['span', 'strong', 'b', 'i', 'em', 'code', 'time', 'script', 'link', 'style', 'meta']
+}
+
+fn html_hints_definitely_empty(element &dom.Element) bool {
+	tag := element.lowercased_local_name()
+	if !html_alignment_only_tag(tag) { return html_tag_without_hints(tag) }
+	// get_attribute('align') compares the literal qualified name because
+	// the lookup key is already lowercase, even in an XML document.
+	if attrs := element.attributes_ {
+		for attr in attrs.attrs {
+			if attr.name() == 'align' { return false }
+		}
+	}
+	return true
+}
+
 // Element::apply_presentational_hints(): the hints for a non-pseudo element.
 fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.AbstractElement, properties_to_cascade ComputedInterpolationPropertyIDs) []StyleProperty {
+	element := abstract_element.element()
+	if !retain_empty_hint_dispatch && !retain_general_html_hints && element.is_html_element()
+		&& html_hints_definitely_empty(element) {
+		if trace_empty_hint_dispatch { eprintln('Vox skipped empty hints: ${element.local_name()}') }
+		return []StyleProperty{}
+	}
 	mut hints := []StyleProperty{}
 	collect_element_presentational_hints(mut hints, abstract_element.element(), properties_to_cascade)
 	if abstract_element.element().is_html_element() {
@@ -15675,7 +15703,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if !retain_general_html_hints {
 		// Link colors are collected separately by collect_element_presentational_hints.
-		if tag_name in ['span', 'a', 'strong', 'b', 'i', 'em', 'code', 'time', 'script', 'link', 'style', 'meta'] {
+		if tag_name == 'a' || html_tag_without_hints(tag_name) {
 			if trace_html_hints { eprintln('Vox HTML hints: empty') }
 			return
 		}
