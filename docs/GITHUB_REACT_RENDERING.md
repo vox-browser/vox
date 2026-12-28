@@ -7977,3 +7977,95 @@ bindings and 2.83 billion in flow layout. Live generation 985 executed
 latest commit and README (exit 0). Screenshot smoke again passed 8/11
 with unchanged differences (script and guard 1). Local receipts are in
 `docs/performance/github-libjs-20261228-0432.json`.
+
+### 2026-12-28 exact LibJS matches for optional literal suffixes
+
+An instrumented GitHub capture on `bed224a867877fad` reached LibJS
+generation 1146, no JavaScriptCore context and zero native cache hits.
+`VOX_LIBJS_FUNCTION_PROFILE=self` counted 3467 entries into the router's
+rS function, which includes a replacement using `\/*\*?$`.
+`VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1` counted 34,050 replace calls
+across the page. Inclusive samples overlap.
+
+`35d710a18` returns the span already proved by the reverse scan for
+a single end-anchored sequence of optional literal runs. Every term
+can match empty and there are no subcaptures. Other suffix plans still
+use the VM. `VOX_LIBJS_DIRECT_OPTIONAL_SUFFIX=0` keeps the reverse scan
+and restores VM verification.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` on regex_suffix_start_test.v
+and regexp_replace_test.v under default GC and `-gc none`. Both
+switch settings passed for each build (compilers, tests and guards 0).
+Differential checks include overlapping runs, lazy quantifiers, offsets
+beyond the input, partial output slots and untouched trailing slots.
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 with the known classes.js constructor annotation
+uses-this-from-environment missing. The other 99 fixtures matched.
+
+An isolated `-prod -gc none` probe executed 3600 matches per fresh
+process over eight synthetic route strings with the router pattern.
+Across seven alternating pairs with input and executable pins, all
+checksums were 47250 and all exits zero. Control thread instructions
+were 4797533, 4760831, 4755784, 4755791, 4755791, 4755667, 4755784.
+Direct counts were 386493, 386493, 386502, 386494, 386502, 386493,
+386501. Median work fell 91.9% (4,755,791 to 386,494) for matching
+alone. The probe excludes compilation, replacement and browser work.
+
+The leased `-prod` 33-unit parallel build at dirty HEAD `35d710a18`
+(inputs `dadb7949d242918f`, executable `846e18d394bb9bed`) used the
+same pinned replay and references as above. Diagnostic traces reached
+3592 optional suffix scans on the direct path and 3438 on the control.
+Explicit LibJS ran generations 1140 and 1133 with persistent native
+caching, zero native hits and no JavaScriptCore context.
+
+Seven unprofiled alternating pairs via `measure_load_parallelism.py`
+measured fresh launches through 2× hydrated document PNG with the
+same readiness selector. All 14 exited zero and produced identical PNGs.
+
+| Optional suffix | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 3319, 3366, 3345, 3278, 3370, 3345, 3404 | 28337671827, 28862879708, 28847029784, 28638768267, 28956108397, 28820863540, 28767803371 |
+| Control | 3285, 3394, 3229, 3323, 3271, 3270, 3280 | 28638422271, 28713280866, 28490548598, 28694595973, 28618479033, 28597186145, 28740957972 |
+
+The direct path lost five pairs. Median elapsed rose from 3280 to
+3345 ms and observed instructions from 28,638,422,271 to 28,820,863,540.
+Load ranged from 68.9 to 73.6. Candidate five replayed two additional
+requests for the Vinix screenshot and redirect (161 vs 159). Variation
+and contention leave attribution uncertain. The result does not justify
+enabling the direct path by default.
+
+The separate comparison used the direct build with Brave 159.1.101.67
+(`d69e1b728d5b6412`, framework `ebc3bdf41591312c`) on manifest
+`d420582bd13144bc`. `github_hydrated_render.py --vox-js-engine libjs
+--repeat 7` alternated fresh launches through 1024×768 1× hydrated
+PNG with a one-second settle, scripts enabled, original-origin replay,
+private profiles and HTTP caches and retained OS caches. Vox includes
+audit and teardown. Brave ends at CDP PNG delivery. Sampled process-tree
+instructions are lower bounds excluding GPU and outside services.
+The binary, library, tool, page and reference hashes were checked throughout.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4500, 4298, 4340, 5004, 4726, 4277, 4622 | 27853666210, 27812826492, 27901872969, 28027274938, 27952042918, 28029209103, 27981173475 | 1, 1, 1, 1, 0, 1, 1 |
+| Brave | 2907, 2789, 2657, 2651, 2751, 2754, 2661 | 20692002445, 20336646085, 20238369268, 20916149589, 20881715931, 20622464655, 20057894670 | 3, 1, 2, 2, 2, 2, 2 |
+
+Load ranged from 71.4 to 92.9. Vox lost all seven pairs. Medians were
+4500 vs 2751 ms and 27,952,042,918 vs 20,622,464,655 instructions
+(worst observed ratio 1.397). All browsers exited zero with valid
+content. Vox missed its reference by 67,316 pixels throughout. Brave
+missed by 76,889 in pairs four and six and 76,888 otherwise. Driver 1,
+enclosing measurement script and guard 0. No acceptance credit.
+
+Live GitHub ran LibJS generation 1047 with 75 modules, zero native
+hits and no JSC context. The page had 36 rows, 54 commit links, latest
+commit and README (exit 0). Smoke and guard exited 1 with the same
+three failures as above (8/11 passed). Local evidence is in
+`docs/performance/github-libjs-20261228-0526.json`.
+
+The final default restores VM verification. Set
+`VOX_LIBJS_DIRECT_OPTIONAL_SUFFIX=1` to opt in. The two focused suites
+passed again under both GC modes with the variable unset and set to 1
+(all builds, tests and guards 0). The exact AST comparison again exited
+1 on classes.js alone. The browser numbers above describe the experiment
+and its same-binary control. No separate post-restoration cohort was run.
