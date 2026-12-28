@@ -184,6 +184,23 @@ fn test_color_blur_rounds_each_resize_from_the_original_extent() {
 	}
 }
 
+fn test_wide_blur_rounds_nearly_integral_grid_edges_before_padding() {
+	// Chromium 157, 90x44 white over black. The reduced half-width is
+	// 12.0008 at 14.999px and 12.0016 at 14.998px. Only the latter
+	// needs an extra texel on each side.
+	src := []u8{len: 90 * 44 * 4, init: 255}
+	mut dst := []u8{len: src.len}
+	for i, sigma in [f32(15), 14.999, 14.998] {
+		assert document_color_blur(src.data, 90, 44, 360, dst.data, sigma, 0, 0, 90, 44) == 1
+		row := 22 * 90 * 4
+		assert dst[row] == [112, 112, 113][i]
+		assert dst[row + 89 * 4] == dst[row]
+		// A following blur must see the same extent as the texture.
+		assert wide_blur_outset(90, sigma) == [45, 45, 49][i]
+	}
+	assert wide_blur_outset(69, 9.2) == 28
+}
+
 fn test_color_blur_rejects_invalid_or_oversized_inputs_before_writing() {
 	mut src := []u8{len: 64}
 	mut dst := []u8{len: 64, init: 37}

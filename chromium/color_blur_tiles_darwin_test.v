@@ -803,6 +803,38 @@ fn test_wide_blur_filters_the_first_interpolated_sample_before_rounding() {
 	assert src == before
 }
 
+fn test_nearly_integral_blur_grid_keeps_the_translated_shadow_aligned() {
+	// Chromium 157, a 90x56 split rectangle at (675,347) on #fea.
+	// An extra texel on either edge of the reduced grid shifts the
+	// shadow and lowers green from 158 to 154 just outside the ink.
+	mut src := []u8{len: 90 * 56 * 4}
+	for i in 0 .. 90 * 56 {
+		rgba := if i % 90 < 45 { [u8(35), 91, 240, 255]! } else { [u8(181), 34, 24, 191]! }
+		for c, value in rgba {
+			src[4 * i + c] = value
+		}
+	}
+	contrast := f32(int(painting.ColorFilterType.contrast))
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: 1.6, second: contrast},
+		C.NativeCSSFilterOperation{kind: 1, first: -4, second: 5, third: 2,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(178) / 255},
+		C.NativeCSSFilterOperation{kind: 0, first: 15},
+		C.NativeCSSFilterOperation{kind: 2, first: 1.4, second: contrast},
+		C.NativeCSSFilterOperation{kind: 2, first: .6, second: f32(int(painting.ColorFilterType.opacity))},
+	]
+	bg := [u8(255), 238, 170, 255]!
+	mut dst := []u8{len: 202 * 168 * 4, init: bg[index % 4]}
+	assert draw_document_blur_chain(src.data, 360, dst.data, 202, 168, 0, ops.data, 5,
+		1, 56, 619, 291, 832, 256, 1, 3, dst.data) == 1
+	for sample in [[672, 374, 154, 158, 202], [672, 375, 153, 157, 201], [673, 375, 149, 154, 204]] {
+		p := ((sample[1] - 291) * 202 + sample[0] - 619) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 2]) <= 1
+		}
+	}
+}
+
 fn test_color_filter_before_blur_resolves_the_shadow_input_before_sampling() {
 	// contrast(1.3) blur(1.5px) drop-shadow(0 10px 2px #0369) saturate(2)
 	// The contrast pass resolves the input even where the two branches

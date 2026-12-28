@@ -185,7 +185,10 @@ fn color_blur_kernel(sigma f32, radius int) ([56]f32, int) {
 }
 
 fn blur_grid_half_extent(length i32, scale f32) f32 {
-	return f32(math.ceil(f64(f32(length) * scale * .5)))
+	// Use the same tolerance as the document draw when rounding out.
+	// A 90px source at sigma 15 otherwise grows from 24 to 26 texels
+	// because its scaled half-width is just above 12 in float.
+	return f32(math.ceil(f64(f32(length) * scale * .5) - .001))
 }
 
 // Chromium's first resize maps a source with a one-texel transparent
