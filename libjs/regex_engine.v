@@ -260,6 +260,14 @@ fn (engine &RegexEngine) exec_with_scratch(input RegexInput, start uint, mut out
 				regex_suffix_skipped_positions += u64(search_start - start)
 			}
 		}
+		// The reverse scan consumed a complete sequence of optional
+		// literals. All remaining terms can match empty, the end anchor
+		// fixes the other boundary and there are no subcaptures.
+		if direct_optional_suffix && plan.optional_tail.len > 0 {
+			if output.len > 0 { output[0] = i32(search_start) }
+			if output.len > 1 { output[1] = i32(input.len()) }
+			return .match
+		}
 	}
 	return regex_execute_into_with_scratch(engine.program, input, search_start, engine.hints, mut output, mut scratch)
 }

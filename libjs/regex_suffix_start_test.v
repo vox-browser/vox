@@ -111,3 +111,28 @@ fn test_optional_literal_tail_rejects_mandatory_terms_and_alternatives() {
 		assert engine.suffix_starts == none
 	}
 }
+
+fn test_optional_suffix_exact_span_with_short_outputs_and_overlapping_runs() {
+	defer { set_regex_suffix_starts_for_testing(true) }
+	for pattern in [r'a{0,2}?b?a*?$', r'a*b{0}a?$', r'a?b?a?b?$', r'\/*\*?$'] {
+		set_regex_suffix_starts_for_testing(false)
+		mut control := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
+		set_regex_suffix_starts_for_testing(true)
+		mut engine := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
+		for text in ['', 'aaabaa', 'baaba', 'aaa', 'abab', '/path///*', 'x\n'] {
+			input := RegexAsciiInput{bytes: text.bytes()}
+			for start in 0 .. text.len + 2 {
+				for size in 0 .. 4 {
+					mut expected := []i32{len: size, init: -9}
+					mut actual := expected.clone()
+					status := control.exec(input, uint(start), mut expected)
+					assert engine.exec(input, uint(start), mut actual) == status
+					assert actual == expected, '${pattern} on ${text} from ${start}'
+				}
+			}
+		}
+		if optional_literal_suffix && direct_optional_suffix {
+			assert engine.scratch.registers.len == 0
+		}
+	}
+}

@@ -4,13 +4,14 @@ import os
 import platform
 
 const optional_literal_suffix = os.getenv('VOX_LIBJS_OPTIONAL_SUFFIX') != '0'
+const direct_optional_suffix = os.getenv('VOX_LIBJS_DIRECT_OPTIONAL_SUFFIX') != '0'
 const trace_optional_suffix = os.getenv('VOX_LIBJS_TRACE_OPTIONAL_SUFFIX') == '1'
 
 // Bound the consumed prefix before a mandatory end-anchored character run.
 // An unbounded repetition contributes zero only when a literal required by
 // every iteration is absent from the whole input. Otherwise the ordinary
-// search starts at its original position. The VM still performs every match
-// and writes the captures; this plan only skips impossible starting positions.
+// search starts at its original position. For these mandatory tails the VM still verifies
+// the candidate and writes captures. An all-optional literal tail is exact.
 struct RegexConditionalWidth {
 	maximum         u64
 	absent_literals []RegexRequiredLiteralHint
