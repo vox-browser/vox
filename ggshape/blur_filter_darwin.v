@@ -191,18 +191,20 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 	return f32(math.ceil(f64(f32(length) * scale * .5) - .001))
 }
 
-// Chromium's first resize maps a source with a one-texel transparent
-// border. Round both source endpoints before interpolation. The shader
-// removes the border after interpolation since only the ink is uploaded.
+// The first resize has a one-texel transparent border on both surfaces.
+// The shader subtracts the source border after interpolation because
+// only the ink is uploaded.
 fn blur_resize_axis(length i32, scale f32, extent f32) (f32, f32) {
 	half := f32(length) * .5
 	edge := half * scale
 	forward := edge / half
 	inverse := f32(1) / forward
-	// Keep the transformed origin in float, but round each endpoint only
-	// once. Adding the positive extent in float can lose a sampler phase.
-	origin := f64(edge + forward)
-	return f32((origin - extent) * inverse), f32((origin + extent) * inverse)
+	// Invert the translation separately, then map the destination edges
+	// at 1 and 1 + 2*extent. Cancelling the border before rounding can
+	// move samples across a bilinear rounding boundary on the whole quad.
+	offset := (edge + forward - extent - 1) * inverse
+	far := (2 * extent + 1) * inverse
+	return inverse + offset, far + offset
 }
 
 // The centered grid can include a partial texel beyond each ink edge.

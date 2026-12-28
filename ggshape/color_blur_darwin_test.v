@@ -140,6 +140,21 @@ fn test_first_resize_includes_transparent_border_in_fractional_edge_rounding() {
 	assert dst[left] == 139
 }
 
+fn test_fractional_resize_maps_both_edges_inside_the_destination_border() {
+	// Chromium 157, white over black. Omitting the destination border
+	// gives 146 at the right edge and 213 and 136 near the bottom.
+	assert white_blur_sample(32, 31, 7.359375, 30, 15) == 147
+	assert white_blur_sample(63, 65, 6.390625, 31, 58) == 214
+	assert white_blur_sample(52, 56, 6.390625, 26, 55) == 135
+}
+
+fn white_blur_sample(w i32, h i32, sigma f32, x int, y int) u8 {
+	src := []u8{len: w * h * 4, init: 255}
+	mut dst := []u8{len: src.len}
+	assert document_color_blur(src.data, w, h, w * 4, dst.data, sigma, 0, 0, w, h) == 1
+	return dst[(y * w + x) * 4]
+}
+
 fn test_fractional_resize_interpolates_across_both_triangles() {
 	// Chromium 157, a 99x65 rectangle of repeating one-pixel stripes.
 	// At this sampler boundary the two halves of the quad round differently.
