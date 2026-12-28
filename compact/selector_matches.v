@@ -10,7 +10,6 @@ import sync.stdatomic
 const retain_compact_matches_query = os.getenv('VOX_RETAIN_COMPACT_MATCHES_QUERY') != ''
 // Same-binary control: tag name selectors also cross into native matching.
 const retain_tag_matches_query = os.getenv('VOX_RETAIN_TAG_MATCHES_QUERY') != ''
-const cache_tag_selectors = os.getenv('VOX_CACHE_TAG_SELECTORS') != '0'
 const compact_matches_diagnostics = os.getenv('VOX_COMPACT_MATCHES_DIAGNOSTICS') != ''
 __global compact_matches_reported stdatomic.AtomicVal[bool]
 
@@ -55,37 +54,25 @@ fn (mut binding CompactElementQueryBinding) selector_matches(key string, selecto
 // load); the record answers without a native call.
 fn compact_tag_matches_bootstrap() string {
 	if retain_tag_matches_query { return '' }
-	return 'const __compactProbeTagAttributes=${!disable_selector_probes},__compactCacheTags=${cache_tag_selectors};' + r'
+	return 'const __compactProbeTagAttributes=${!disable_selector_probes};' + r'
 const __compactTagSelector=/^[a-z][a-z0-9_-]*$/;
 // Only recognize a complete, valid type plus one simple attribute test.
 // A different local name rules it out even with pending attribute edits.
 // Possible hits still need native attribute matching and reaction delivery.
 const __compactTagAttributeSelector=/^([a-z][a-z0-9_-]*)\[[a-z][a-z0-9_-]*(?:="[-a-zA-Z0-9_]*")?\]$/;
-// Cache syntax only. A bare tag maps to itself, an attribute selector
-// maps to its subject tag, and the empty string always takes the fallback.
-const __compactTagSubjects=Object.create(null);
-let __compactTagSubjectCount=0;
 const __compactTagMatchesFallback=__queryElements;
 __queryElements=function(key,action,selector,raw){
  if(action==="matches"&&typeof key==="string"&&typeof selector==="string"){
-  let subject=__compactCacheTags?__compactTagSubjects[selector]:undefined;
-  if(subject===undefined){
-   const single=__compactTagSelector.test(selector);
-   const compound=single||!__compactProbeTagAttributes?null:__compactTagAttributeSelector.exec(selector);
-   subject=single?selector:compound?compound[1]:"";
-   if(__compactCacheTags&&__compactTagSubjectCount<256&&selector.length<=128){
-    __compactTagSubjects[selector]=subject;
-    __compactTagSubjectCount++;
-   }
-  }
-  if(subject==="")return __compactTagMatchesFallback(key,action,selector,raw);
+  const single=__compactTagSelector.test(selector);
+  const compound=single||!__compactProbeTagAttributes?null:__compactTagAttributeSelector.exec(selector);
+  if(!single&&!compound)return __compactTagMatchesFallback(key,action,selector,raw);
   const record=__state.elements[key];
   const tag=record&&record.tagName;
   if(typeof tag==="string"&&tag.length!==0&&tag.charCodeAt(0)!==35){
    const colon=tag.indexOf(":");
    const local=colon<0?tag:tag.slice(colon+1);
-   if(subject===selector)return local===selector;
-   if(local!==subject)return false;
+   if(single)return local===selector;
+   if(local!==compound[1])return false;
   }
  }
  return __compactTagMatchesFallback(key,action,selector,raw);
