@@ -7814,3 +7814,82 @@ smoke and guard exited 1 with the same three differences as above.
 Local browser receipts are in
 `docs/performance/github-libjs-20261216-0043.json` and focused test
 receipts for both revisions are in the first local evidence file.
+
+### 2026-12-28 navigation discovery of literal HTML tags
+
+The discovery tokenizer now shares the live parser's simple tag scanner.
+It retains attribute names and duplicate detection while omitting quoted
+data-* values. Other syntax falls back at the original opening bracket.
+
+The leased production bundle included the pending change at dirty HEAD
+`612f921f4`, inputs `05d4136c9f615401`, executable `e25567bca46d6b93`,
+33 parallel production C units. The old pins failed for Brave's two
+binaries before testing. Brave 159.1.101.67 was pinned afresh
+(`d69e1b728d5b6412`, framework `ebc3bdf41591312c`). The archived
+manifest `d420582bd13144bc`, resources, references and tools matched.
+Hashes were checked throughout. Separate traces recorded 4,500 scanner
+hits versus zero with `VOX_SIMPLE_DISCOVERY_TAGS=0`. Explicit LibJS
+executed generations 1338 and 1327 with persistent native caching,
+5 and 31 hits respectively and no JavaScriptCore context.
+
+Seven alternating 2× Vox pairs via `measure_load_parallelism.py`
+used fresh profiles and the hydrated selector. All exited zero and all
+16 captures including diagnostics matched each other exactly.
+
+| Discovery | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 9542, 9237, 9379, 8610, 8123, 7846, 8322 | 32416317784, 32516021502, 32180098482, 31677852508, 31842783618, 33366862037, 31627801636 |
+| Control | 9764, 9495, 10162, 9064, 8605, 8298, 10419 | 32679670619, 32860879377, 31722516500, 32022809748, 31693116954, 31621682005, 33519971338 |
+
+The fast path finished first in seven pairs (median 8610 vs 9495 ms),
+but median observed instructions rose from 32,022,809,748 to
+32,180,098,482. Two candidate runs fetched `_sidebar` once instead of twice.
+The distinct URLs, statuses and response hashes matched in all pairs. Load of 225.5–247.1 on 18 cores, concurrent compilation
+and variable caching preclude attributing the elapsed difference.
+
+The separate `github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+comparison used original-origin replay, scripts on, fresh profiles and
+HTTP caches, retained OS caches, 1024×768 at 1× and one second settle.
+Elapsed time spans fresh launch through PNG, including Vox audit and
+teardown and ending at Brave CDP delivery before audit and teardown.
+Process-tree samples exclude GPU and external services and are lower bounds.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 8684, 9296, 8739, 10367, 9531, 8673, 8859 | 30571558173, 29807712093, 30904812680, 29780608546, 29981467608, 30790735713, 32081256520 | 1, 1, 0, 0, 0, 1, 1 |
+| Brave | 31637, 9818, 7855, 3790, 4060, 16722, 10871 | 22408045207, 21148966378, 20782763871, 20911418997, 21162064331, 20782021431, 20559249430 | 3, 3, 2, 2, 0, 1, 0 |
+
+Median elapsed was 8859 vs 9818 ms at load 196.3–286.8. Median
+instructions were 30,571,558,173 vs 20,911,418,997, worst observed
+ratio 1.560. All content audits passed. Vox exited zero and missed
+its reference by 67,316 pixels throughout. Brave missed by 76,888
+in the first five pairs, then 76,855 and 76,889. Brave exited 2
+except in the fifth pair (zero). The comparison failed (driver 1,
+enclosing measurement script and guard 0). No acceptance credit.
+
+Live GitHub loaded 36 rows, latest commit, README and 57 commit links.
+LibJS executed generation 1094 with 75 modules, zero native hits
+and no JavaScriptCore context. Live exit was zero. Screenshot smoke
+and guard exited 1 with 8/11 passing. Inline-node, ordered-list and
+text-decorations differed by 6106, 2345 and 9976 pixels respectively.
+
+V 0.5.3 b8ab354 compiled `html/parser_simple_tag_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+and default GC. Both `VOX_SIMPLE_DISCOVERY_TAGS=0` and `=1` passed.
+The first isolated production compile timed out (child 137, guard 125).
+Separate no-GC and probe builds were interrupted. A combined temporary
+test using `-prod -gc none` in place of `-cflags -O0` passed all
+14 fresh processes with alternating pair order. Build and test guards
+exited zero. Preallocation and the full tokenizer suite were untested.
+
+The isolated diagnostic counted thread instructions from tokenizer
+construction through scanning the 427,595-byte archived HTML, skipping
+text runs and switching raw text states. Each run produced 5254 tokens
+and the same offset and length checksum (1337756175). Control counts
+were 47714166, 47761129, 47660980, 47518024, 47466262, 47801654,
+47814200. Candidate counts were 38644027, 38015545, 38173326,
+38175196, 38204365, 38081351, 38268193. Median instructions fell
+20.0% from 47,714,166 to 38,175,196 and median time from 4.023 to
+3.890 ms. Both had outliers above 7 ms. This measures tokenization
+alone. Local receipts and probe source are in
+`docs/performance/github-libjs-20261228-0148.json`.
