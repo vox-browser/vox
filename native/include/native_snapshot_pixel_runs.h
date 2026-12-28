@@ -397,6 +397,12 @@ inline void store_adler(uint8_t* output, size_t written, uint32_t adler)
 inline size_t output_limit(size_t size, size_t capacity)
 {
     size_t limit = size / 5 + 65536;
+    // On large captures that pass the repeated-pixel sample, keep a complete
+    // stream with at least 4:1 compression instead of encoding all rows again.
+    // Preserve the small-image allowance and the historical fixed-code path.
+    if (size / 4 > limit && !std::getenv("VOX_RETAIN_PIXEL_RUN_LIMIT")
+        && !std::getenv("VOX_FIXED_PIXEL_CODES"))
+        limit = size / 4;
     return limit > capacity ? capacity : limit;
 }
 

@@ -105,7 +105,7 @@ static void test_opaque_literals_near_output_limit()
     assert(!compress(input.data(), input.size(), output.data(), output.size()));
     unsetenv("VOX_FIXED_PIXEL_CODES");
     size_t written = compress(input.data(), input.size(), output.data(), output.size());
-    assert(written && written <= output_limit(input.size(), output.size()));
+    assert(written && written <= input.size() / 5 + 65536);
     assert((output[2] & 7) == 5);
     std::vector<uint8_t> decoded(input.size());
     uLongf length = decoded.size();
@@ -113,8 +113,44 @@ static void test_opaque_literals_near_output_limit()
     assert(length == input.size() && decoded == input);
 }
 
+static void test_large_snapshot_avoids_reencoding()
+{
+    using namespace vox_snapshot_pixel_runs;
+    constexpr size_t width = 8192, height = 1024, stride = width + 1;
+    std::vector<uint8_t> input(stride * height, 255), output(input.size());
+    uint32_t state = 0x17346;
+    for (size_t y = 0; y < height; ++y) {
+        auto row = input.data() + y * stride;
+        row[0] = 0;
+        if (y >= 246) continue;
+        for (size_t i = 1; i < stride; i += 4) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            for (unsigned j = 0; j < 3; ++j) row[i + j] = uint8_t(state >> (8 * j));
+        }
+    }
+    auto encode_rows = [&](size_t capacity) {
+        return compress_rows(input.data() + 1, width, height, stride, output.data(), capacity);
+    };
+    setenv("VOX_RETAIN_PIXEL_RUN_LIMIT", "1", 1);
+    assert(!encode_rows(output.size()));
+    unsetenv("VOX_RETAIN_PIXEL_RUN_LIMIT");
+    size_t written = encode_rows(output.size());
+    assert(written > input.size() / 5 + 65536 && written <= input.size() / 4);
+    assert(!encode_rows(written - 1));
+    assert(encode_rows(written) == written);
+    std::vector<uint8_t> decoded(input.size());
+    uLongf length = decoded.size();
+    assert(uncompress(decoded.data(), &length, output.data(), written) == Z_OK);
+    assert(length == input.size() && decoded == input);
+    assert(output_limit(65536, 65536) == 65536);
+    assert(output_limit(input.size(), output.size()) == input.size() / 4);
+}
+
 int main()
 {
+    test_large_snapshot_avoids_reencoding();
     test_opaque_literals_near_output_limit();
     uint8_t byte = 0, output[32] {};
     assert(!vox_snapshot_pixel_runs::compress(nullptr, 4096, output, sizeof output));
