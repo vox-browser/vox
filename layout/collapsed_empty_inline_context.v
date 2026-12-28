@@ -13,9 +13,7 @@ fn inline_context_has_only_discarded_text(containing_block &BlockContainer) bool
 		if text.produces_line_box_fragment_when_empty_ || text.retains_empty_generated_fragment_
 			|| text.is_empty_editable_
 			|| text.Node.computed_values().white_space_collapse() != .collapse { return false }
-		for byte in text.text_for_rendering().bytes() {
-			if byte !in [u8(0x09), 0x0a, 0x0d, 0x20] { return false }
-		}
+		if !only_whitespace_bytes(text.text_for_rendering(), true) { return false }
 	}
 	return true
 }

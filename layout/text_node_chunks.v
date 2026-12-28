@@ -16,6 +16,9 @@ const pending_font_scope_diagnostics = os.getenv('VOX_PENDING_FONT_SCOPE_DIAGNOS
 const scan_ascii_chunk_fonts = os.getenv('VOX_SCAN_ASCII_CHUNK_FONTS') == '1'
 const ascii_chunk_font_diagnostics = os.getenv('VOX_ASCII_CHUNK_FONT_DIAGNOSTICS') == '1'
 
+const direct_whitespace_scan = os.getenv('VOX_DIRECT_WHITESPACE_SCAN') != '0'
+const trace_whitespace_scan = os.getenv('VOX_TRACE_WHITESPACE_SCAN') == '1'
+
 const retain_repeated_chunk_ascii_checks = os.getenv('VOX_RETAIN_REPEATED_CHUNK_ASCII_CHECKS') == '1'
 
 // TextNode::Chunk and TextNode::ChunkIterator split rendered text at font,
@@ -793,10 +796,28 @@ fn string_is_ascii_whitespace(text string) bool {
 	if text == '' {
 		return false
 	}
-	for character in text.bytes() {
-		if !is_ascii_space_code_point(u32(character)) {
-			return false
+	return only_whitespace_bytes(text, false)
+}
+
+// Chunk classification also accepts vertical tab and form feed. Discarding
+// a whole inline context is stricter, and allows empty rendered text.
+fn only_whitespace_bytes(text string, discarded bool) bool {
+	if trace_whitespace_scan {
+		eprintln('VOX_WHITESPACE_SCAN direct=${direct_whitespace_scan} discarded=${discarded} bytes=${text.len}')
+	}
+	if !direct_whitespace_scan {
+		for byte in text.bytes() {
+			if discarded {
+				if byte !in [u8(0x09), 0x0a, 0x0d, 0x20] { return false }
+			} else if !is_ascii_space_code_point(u32(byte)) { return false }
 		}
+		return true
+	}
+	// String iteration reads the original bytes and stops at the first
+	// non-space, even for a long run that starts with visible text.
+	for byte in text {
+		if byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d { continue }
+		if discarded || (byte != 0x0b && byte != 0x0c) { return false }
 	}
 	return true
 }
