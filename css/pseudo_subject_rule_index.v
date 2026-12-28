@@ -13,6 +13,8 @@ const retain_repeated_pseudo_candidate_preflight = os.getenv('VOX_RETAIN_REPEATE
 const use_sparse_pseudo_subject_index = os.getenv('VOX_USE_SPARSE_PSEUDO_SUBJECT_INDEX') == '1'
 const retain_pseudo_candidate_type_queries = os.getenv('VOX_RETAIN_PSEUDO_CANDIDATE_TYPE_QUERIES') == '1'
 const pseudo_candidate_type_diagnostics = os.getenv('VOX_PSEUDO_CANDIDATE_TYPE_DIAGNOSTICS') == '1'
+const direct_pseudo_bucket_bits = os.getenv('VOX_DIRECT_PSEUDO_BUCKET_BITS') != '0'
+const trace_pseudo_bucket_bits = os.getenv('VOX_TRACE_PSEUDO_BUCKET_BITS') == '1'
 const pseudo_subject_type_count = int(PseudoElement.unknown) + 1
 
 __global (
@@ -28,6 +30,9 @@ mut:
 	slots [pseudo_subject_type_count]&RuleCache
 	sparse map[PseudoElement]&RuleCache
 	types u64
+	// A nonempty bucket keyed by the pseudo itself is visited for every
+	// originating element. This says nothing about the final selector match.
+	direct_types u64
 }
 
 @[inline]
@@ -101,6 +106,14 @@ fn (mut cache RuleCache) index_pseudo_subject_target(rule &MatchingRule,
 	}
 	index.fold_id_and_class_name_case = cache.fold_id_and_class_name_case
 	index.add_rule(rule, pseudo_element, contains_root)
+	bit := pseudo_candidate_type_bit(target)
+	if direct_pseudo_bucket_bits && cache.pseudo_subject_index_.direct_types & bit == 0 {
+		if bucket := index.rules_by_pseudo_element[target] {
+			if rule_cache_bucket_has_pseudo_element(bucket, target) {
+				cache.pseudo_subject_index_.direct_types |= bit
+			}
+		}
+	}
 }
 
 fn pseudo_subject_rule_cache_for_type(cache &RuleCache, pseudo PseudoElement) ?&RuleCache {

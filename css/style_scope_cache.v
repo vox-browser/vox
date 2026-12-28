@@ -349,6 +349,19 @@ fn (cache &RuleCache) has_candidate_rule_for_pseudo_element(abstract_element dom
 fn (cache &RuleCache) has_indexed_candidate_rule_for_pseudo_element(abstract_element dom.AbstractElement, pseudo_element PseudoElement) bool {
 	if cache.disjunctive_subject_masks_trusted_ && cache.pseudo_subject_index_ready_
 		&& !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
+		subjects := cache.pseudo_subject_index_
+		// Only the scope-built index is immutable between rule-cache rebuilds.
+		// The requested target can differ from the abstract pseudo for chained
+		// selectors. In that case keep the ordinary bucket walk.
+		if direct_pseudo_bucket_bits && subjects != unsafe { nil }
+			&& subjects.direct_types & pseudo_candidate_type_bit(pseudo_element) != 0 {
+			if pseudo := style_scope_pseudo_element_from_abstract_element(abstract_element) {
+				if pseudo == pseudo_element {
+					if trace_pseudo_bucket_bits { eprintln('VOX_DIRECT_PSEUDO_BUCKET ${pseudo_element}') }
+					return true
+				}
+			}
+		}
 		index := cache.indexed_pseudo_subject_target(pseudo_element)
 		if index == unsafe { nil } { return false }
 		return index.has_pseudo_subject_candidate(abstract_element, pseudo_element)

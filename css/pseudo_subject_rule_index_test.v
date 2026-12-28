@@ -215,3 +215,28 @@ fn test_direct_pseudo_lookup_checks_live_target_and_falls_through_to_classes() {
 	element.set_attribute_value('class', 'active')
 	assert cache.has_pseudo_subject_candidate(subject, .before)
 }
+
+fn test_direct_pseudo_bucket_is_specific_to_abstract_target_and_rebuilt_after_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	element := document.create_element('div')!
+	before := dom.AbstractElement.new(element, .before)
+	after := dom.AbstractElement.new(element, .after)
+	add_document_author_style_sheet(document, '*::before { box-sizing:border-box } .other::before { content:"x" }')
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	cache := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing author rules') }
+	assert cache.has_indexed_candidate_rule_for_pseudo_element(before, .before)
+	assert !cache.has_indexed_candidate_rule_for_pseudo_element(after, .before)
+	if direct_pseudo_bucket_bits && !disable_pseudo_subject_rule_index {
+		assert cache.pseudo_subject_index_ != unsafe { nil }
+		assert cache.pseudo_subject_index_.direct_types & pseudo_candidate_type_bit(.before) != 0
+	}
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[0]
+	sheet.delete_rule(0)!
+	scope.build_rule_cache_if_needed()
+	updated := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing remaining rule') }
+	assert !updated.has_indexed_candidate_rule_for_pseudo_element(before, .before)
+}
