@@ -20,7 +20,7 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 	if count < 2 && operations.kind != 1 { return 0 }
 	mut support := 0
 	mut outer_blur := false
-	mut downsample := false
+	mut tile_dependent := false
 	mut shadows := 0
 	mut split_input := -1
 	mut passes := 0
@@ -35,10 +35,13 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 			extra := document_shadow_padding(&op, scale)
 			if extra < 0 { return 0 }
 			support += extra
+			// A shadow can clip one branch of a shared full-resolution
+			// blur even when no pass downsamples.
+			tile_dependent = tile_dependent || split_input >= 0
 			passes = if split_input >= 0 { 2 * passes + 1 } else { passes + 1 }
 			if ggshape.color_blur_downsamples(op.third * scale) {
 				if split_input < 0 { split_input = i }
-				downsample = true
+				tile_dependent = true
 			}
 		} else if op.kind == 0 {
 			sigma := op.first * scale
@@ -47,7 +50,7 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 			outer_blur = true
 			passes++
 			if split_input < 0 { split_input = i }
-			downsample = downsample || ggshape.color_blur_downsamples(sigma)
+			tile_dependent = tile_dependent || ggshape.color_blur_downsamples(sigma)
 		} else if op.kind !in [2, 3] {
 			return 0
 		}
@@ -63,8 +66,8 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 
 	work := platform.begin_thread_scratch('CSS blur chain')
 	defer { work.finish() }
-	x := blur_axis(first_x, width, tile_width, columns, downsample)
-	y := blur_axis(first_y, height, tile_height, rows, downsample)
+	x := blur_axis(first_x, width, tile_width, columns, tile_dependent)
+	y := blur_axis(first_y, height, tile_height, rows, tile_dependent)
 	// The offset filter samples a one-pixel border around its input.
 	// Expand the read footprint without changing tile ownership.
 	halo := int(pad) + shadows
@@ -97,7 +100,7 @@ fn draw_document_blur_chain(src &u8, pitch i32, dst &u8, width i32, height i32, 
 			}
 			tile := FilterTile{i32(ex - sx), i32(ey - sy), sx, sy, source, count, scale, split_input}
 			wanted := BlurBounds{horizontal.low, vertical.low, horizontal.high, vertical.high}
-			tile.apply(pixels.data, operations, 0, wanted, bgra, base, output_pitch, none) or {
+			tile.apply(pixels.data, operations, 0, wanted, wanted, bgra, base, output_pitch, none) or {
 				return 0
 			}
 			for line in vertical.first .. vertical.last {
@@ -122,8 +125,8 @@ fn (axis BlurAxis) span(index int, offset int, size int) BlurTileSpan {
 	return blur_tile_span(index, axis.first, axis.last, offset, axis.step, size)
 }
 
-fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxis {
-	if !downsample || step <= 2 || count < 1 { return BlurAxis{} }
+fn blur_axis(offset int, size int, step int, count int, tile_dependent bool) BlurAxis {
+	if !tile_dependent || step <= 2 || count < 1 { return BlurAxis{} }
 	return BlurAxis{geometry_tile_owner(offset, step, count),
 		geometry_tile_owner(offset + size - 1, step, count), step}
 }
@@ -131,7 +134,7 @@ fn blur_axis(offset int, size int, step int, count int, downsample bool) BlurAxi
 // Operations wrap their inputs. Group only contiguous color matrices,
 // and keep adjacent wide blurs on their reduced grids.
 fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, start int,
-	output BlurBounds, bgra i32, backdrop &u8, backdrop_pitch i32, tint ?[20]f32) ?BlurBounds {
+	output BlurBounds, sibling BlurBounds, bgra i32, backdrop &u8, backdrop_pitch i32, tint ?[20]f32) ?BlurBounds {
 	width, height := tile.width, tile.height
 	sx, sy := tile.sx, tile.sy
 	scale := tile.scale
@@ -151,6 +154,9 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 	}
 	mut left, mut right := ink.left, ink.right
 	mut top, mut bottom := ink.top, ink.bottom
+	// The first blur may read only part of the source shared with the
+	// shadow's other branch. Later passes own their intermediate textures.
+	mut subset := stop == tile.count && ink.is_subset_request(output, sibling, remaining)
 	mut stages := []ggshape.ColorBlurStage{cap: stop - start}
 	for stop > start {
 		mut begin := stop
@@ -170,6 +176,8 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 				|| !ggshape.color_blur_downsamples(unsafe { operations[begin - 1].first } * scale) {
 				if apply_blur_colors(pixels, width, height, bgra,
 					unsafe { operations + begin }, i32(stop - begin)) == 0 { return none }
+				// The color filter resolves this branch to its own image.
+				subset = false
 				stop = begin
 			}
 		}
@@ -256,6 +264,7 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		}
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
+			subset: subset
 			backdrop: if stop == start { backdrop } else if transparent.len > 0 {
 				unsafe { &u8(transparent.data) }
 			} else { unsafe { &u8(nil) } }
@@ -264,6 +273,7 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		) == 0 {
 			return none
 		}
+		subset = false
 	}
 	if remaining != 0 { return none }
 	return BlurBounds{left, top, right, bottom}

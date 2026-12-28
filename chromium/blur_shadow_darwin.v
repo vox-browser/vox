@@ -49,6 +49,14 @@ fn (a BlurBounds) offset(dx int, dy int) BlurBounds {
 	return BlurBounds{a.left + dx, a.top + dy, a.right + dx, a.bottom + dy}
 }
 
+// Does this branch crop ink that the other branch still needs?
+fn (ink BlurBounds) is_subset_request(output BlurBounds, sibling BlurBounds, support int) bool {
+	return (sibling.left < output.left && ink.left < output.left - support)
+		|| (sibling.right > output.right && ink.right > output.right + support)
+		|| (sibling.top < output.top && ink.top < output.top - support)
+		|| (sibling.bottom > output.bottom && ink.bottom > output.bottom + support)
+}
+
 struct FilterTile {
 	width      i32
 	height     i32
@@ -114,7 +122,11 @@ fn (tile FilterTile) blurred_shadow(pixels &u8, operations &C.NativeCSSFilterOpe
 	}
 	start := if op.third > 0 { index } else { index + 1 }
 	request := wanted.offset(-dx, -dy).expand(1)
-	ink := tile.apply(mask.data, chain.data, start, request, 0, shadow.data, stride, shadow_tint(op))?
+	// Compare the two requests at the shared input. The mask branch
+	// already counts the shadow kernel in its remaining support.
+	radius := int(math.ceil(f64(3 * (op.third * tile.scale))))
+	ink := tile.apply(mask.data, chain.data, start, request, wanted.expand(-radius),
+		0, shadow.data, stride, shadow_tint(op))?
 	left := math.max(0, int(dx))
 	right := math.min(int(tile.width), int(tile.width + dx))
 	if right > left {
@@ -125,7 +137,8 @@ fn (tile FilterTile) blurred_shadow(pixels &u8, operations &C.NativeCSSFilterOpe
 			}
 		}
 	}
-	foreground := tile.apply(pixels, operations, index + 1, wanted, 0, shadow.data, stride, none)?
+	foreground := tile.apply(pixels, operations, index + 1, wanted, request.expand(radius),
+		0, shadow.data, stride, none)?
 	return foreground.combine(ink.offset(dx, dy))
 }
 

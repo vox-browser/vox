@@ -647,3 +647,71 @@ fn test_blur_between_shadows_softens_the_first_copy_before_the_second_merge() {
 		}
 	}
 }
+
+fn test_shadow_and_foreground_interpolate_cropped_blur_edges_in_tile_space() {
+	// Chromium samples a split 64x52 rectangle at (48,499). The upper tile
+	// ends at 510. An upward shadow needs pixels below the foreground's
+	// cutoff, so only the foreground sees a subset of their shared input.
+	src := split_blur_rectangle()
+	before := src.clone()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: 1.35, second: f32(int(painting.ColorFilterType.saturate))},
+		C.NativeCSSFilterOperation{kind: 1, first: 4.5, second: -3.25,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(168) / 255},
+		C.NativeCSSFilterOperation{kind: 0, first: 2},
+	]
+	for top in [49, 499] {
+		mut dst := []u8{len: 84 * 72 * 4, init: 255}
+		assert draw_document_blur_chain(src.data, 256, dst.data, 84, 72, 0, ops.data, 3,
+			1, 10, 38, i32(top - 10), 832, 256, 1, 3, dst.data) == 1
+		// At (96, top+1) the red channels differ by two levels after
+		// saturation. Using the same kernel on both tiles loses this detail.
+		p := (11 * 84 + 58) * 4
+		expected := if top == 49 { [234, 82, 92] } else { [232, 83, 92] }
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - expected[c]) <= 1, 'top=${top} channel=${c} actual=${dst[p + c]}'
+		}
+	}
+	// The interior seam between blue and red still uses regular bilinear
+	// sampling. Expanding every tap separately shifts the red channel.
+	inner := [ops[0], ops[1], C.NativeCSSFilterOperation{kind: 0, first: 1.5}]
+	mut dst := []u8{len: 82 * 70 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 82, 70, 0, inner.data, 3,
+		1, 9, 39, 490, 832, 256, 1, 3, dst.data) == 1
+	p := (13 * 82 + 38) * 4
+	for c, expected in [25, 89, 255] {
+		assert math.abs(int(dst[p + c]) - expected) <= 1
+	}
+	assert src == before
+}
+
+fn test_color_filter_before_blur_resolves_the_shadow_input_before_sampling() {
+	// contrast(1.3) blur(1.5px) drop-shadow(0 10px 2px #0369) saturate(2)
+	// The contrast pass resolves the input even where the two branches
+	// of the shadow request different extents across the tile boundary.
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 2, first: 2, second: f32(int(painting.ColorFilterType.saturate))},
+		C.NativeCSSFilterOperation{kind: 1, second: 10, third: 2, green: .2, blue: .4, alpha: .6},
+		C.NativeCSSFilterOperation{kind: 0, first: 1.5},
+		C.NativeCSSFilterOperation{kind: 2, first: 1.3, second: f32(int(painting.ColorFilterType.contrast))},
+	]
+	mut dst := []u8{len: 106 * 94 * 4, init: 255}
+	assert draw_document_blur_chain(src.data, 256, dst.data, 106, 94, 0, ops.data, 4,
+		1, 21, 27, 478, 832, 256, 1, 3, dst.data) == 1
+	// Chromium at (88,553), two rows below the translucent red half.
+	p := (75 * 106 + 61) * 4
+	for c, expected in [136, 161, 205] {
+		assert math.abs(int(dst[p + c]) - expected) <= 1
+	}
+}
+
+fn test_shadow_subset_requires_ink_beyond_the_requested_kernel_support() {
+	output := BlurBounds{0, 0, 256, 256}
+	other := output.offset(-4, 4).expand(1)
+	assert !BlurBounds{10, 210, 74, 262}.is_subset_request(output, other, 6)
+	assert BlurBounds{10, 211, 74, 263}.is_subset_request(output, other, 6)
+	assert !BlurBounds{10, -7, 74, 45}.is_subset_request(output, other, 6)
+	assert BlurBounds{-7, 10, 45, 74}.is_subset_request(output, other, 6)
+	assert !BlurBounds{211, 10, 263, 74}.is_subset_request(output, other, 6)
+}

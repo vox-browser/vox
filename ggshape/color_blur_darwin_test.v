@@ -267,3 +267,30 @@ fn test_full_resolution_blur_rounds_before_the_composite_matrix() {
 		}
 	}
 }
+
+fn test_subset_blur_interpolates_transparent_edges_without_reading_adjacent_pixels() {
+	// A clipped 2px blur over opaque red. The source outside the
+	// requested extent is deliberately green, including the row padding.
+	mut src := []u8{len: 36 * 32 * 4}
+	for y in 0 .. 32 {
+		for x in 0 .. 36 {
+			p := (y * 36 + x) * 4
+			if x >= 8 && x < 24 && y >= 8 && y < 24 {
+				src[p] = 181
+			} else {
+				src[p + 1] = 255
+			}
+			src[p + 3] = 255
+		}
+	}
+	mut dst := []u8{len: 32 * 32 * 4}
+	assert document_color_blur(src.data, 32, 32, 144, dst.data, 2, 8, 8, 16, 16,
+		subset: true) == 1
+	for i, value in [41, 140, 140, 41] {
+		at := [6, 9, 22, 25][i]
+		for p in [(at * 32 + 16) * 4, (16 * 32 + at) * 4] {
+			assert dst[p] == value, 'at=${at} red=${dst[p]}'
+			assert dst[p + 1] == 0
+		}
+	}
+}
