@@ -36,6 +36,10 @@ pub fn (q &QualifiedName) as_string() string {
 }
 
 pub struct NamedNodeMap {
+mut:
+	// Only element-owned maps built through append/replace start empty.
+	// Standalone maps may have been initialized with an existing list.
+	qualified_name_bits u64 = ~u64(0)
 pub mut:
 	attrs   []&Attr_
 	element &Element = unsafe { nil }
@@ -77,7 +81,22 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 const eager_attribute_names = os.getenv('VOX_EAGER_ATTRIBUTE_NAMES') == '1'
 const trace_attribute_names = os.getenv('VOX_TRACE_ATTRIBUTE_NAMES') == '1'
 
+const scan_all_attribute_names = os.getenv('VOX_SCAN_ALL_ATTRIBUTE_NAMES') == '1'
+const trace_attribute_rejections = os.getenv('VOX_TRACE_ATTRIBUTE_REJECTIONS') == '1'
+
+// ASCII case folding preserves length and all first-byte bits except bit 5.
+// Collisions and removals only cause an extra scan. Never clear a shared bit.
+@[inline]
+fn qualified_name_bit(name string) u64 {
+	if name.len == 0 { return 1 }
+	return u64(1) << ((name.len * 13 + int(name[0] | 32)) & 63)
+}
+
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
+	if !scan_all_attribute_names && n.qualified_name_bits & qualified_name_bit(qualified_name) == 0 {
+		if trace_attribute_rejections { eprintln('Vox attribute rejected by name bits') }
+		return none
+	}
 	// ASCII folding preserves byte length. Defer document and namespace
 	// checks until a same-length candidate and an uppercase byte exist.
 	length := qualified_name.len
@@ -130,6 +149,7 @@ pub fn (n &NamedNodeMap) get_attribute_ns(namespace_ ?string, local_name string)
 }
 
 pub fn (mut n NamedNodeMap) append_attribute(attr &Attr_) {
+	n.qualified_name_bits |= qualified_name_bit(attr.name_)
 	n.attrs << attr
 	if n.element != unsafe { nil } {
 		mut mutable_attr := unsafe { &Attr_(attr) }
@@ -2239,6 +2259,7 @@ fn (mut e Element) ensure_attributes() &NamedNodeMap {
 		return attrs
 	}
 	new_attrs := &NamedNodeMap{
+		qualified_name_bits: 0
 		element: &e
 	}
 	e.attributes_ = new_attrs

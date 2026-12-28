@@ -1005,6 +1005,7 @@ pub fn (mut n NamedNodeMap) replace_attribute(old_attribute &Attr_, new_attribut
 	if old_attribute_index < 0 || old_attribute_index >= n.attrs.len {
 		return
 	}
+	n.qualified_name_bits |= qualified_name_bit(new_attribute.name_)
 	n.attrs[old_attribute_index] = new_attribute
 	mut mutable_new_attribute := unsafe { &Attr_(new_attribute) }
 	mutable_new_attribute.set_owner_element(n.element)

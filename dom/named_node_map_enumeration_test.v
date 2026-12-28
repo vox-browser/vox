@@ -102,3 +102,25 @@ fn test_attribute_lookup_normalizes_before_first_same_length_comparison() {
 	assert element.get_attribute('dAta')? == 'literal'
 	assert !element.has_attribute('data')
 }
+
+fn test_qualified_name_filter_tracks_replacement_prefixes_and_collisions() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut element := document.create_element('div')!
+	element.set_attribute_value('data-one', 'first')
+	element.set_attribute_value('data-two', 'second')
+	assert qualified_name_bit('data-one') == qualified_name_bit('DATA-TWO')
+	element.remove_attribute('data-one')
+	assert !element.has_attribute('DATA-ONE')
+	assert element.get_attribute('DATA-TWO')? == 'second'
+	element.set_attribute_ns_for_bindings('urn:test', 'x:key', 'old')!
+	mut donor := document.create_element('div')!
+	donor.set_attribute_ns_for_bindings('urn:test', 'other:key', 'new')!
+	replacement := donor.get_attribute_node_ns('urn:test', 'key')?
+	donor.remove_attribute_ns('urn:test', 'key')
+	element.set_attribute_node_ns_for_bindings(replacement)!
+	assert !element.has_attribute('x:key')
+	assert element.get_attribute('OTHER:KEY')? == 'new'
+	assert element.get_attribute_node_ns('urn:test', 'key')?.prefix()? == 'other'
+}
