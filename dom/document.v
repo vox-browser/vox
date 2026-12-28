@@ -6465,6 +6465,19 @@ fn (mut d Document) note_inserted_element_tag(element &Element) {
 	d.note_seen_element_local_name(tag_history_key(element.local_name()), bits)
 }
 
+// Test each tag separately so bits from unrelated tags cannot combine.
+// Bound the scan even when a document has accumulated many custom names.
+pub fn (d &Document) may_have_attribute_name(name string) bool {
+	if d.seen_element_local_names_.len > 128 || !name.is_ascii() || name.contains(':') {
+		return true
+	}
+	mask := tag_attribute_history_mask(name)
+	for _, bits in d.seen_element_local_names_ {
+		if bits & mask == mask { return true }
+	}
+	return false
+}
+
 pub fn (d &Document) may_have_tag_attribute(local_name string, attribute_name string) bool {
 	mask := tag_attribute_history_mask(attribute_name)
 	return d.seen_element_local_names_[local_name] & mask == mask

@@ -188,3 +188,32 @@ fn test_tag_absence_covers_connected_roots_and_spares_detached_ones() {
 		}
 	}
 }
+
+fn test_document_attribute_absence_without_tag() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut root := document.create_element('main')!
+	mut node := document.as_node()
+	mut parent := root.as_node()
+	_ = node.append_child(parent)!
+	selectors := parse_query_selector_list('[data-next-hide-fouc]')?
+	compounds := independent_query_compounds(selectors)?
+	assert independent_query_may_match_document(node, compounds) == retain_attribute_query_walk
+	assert independent_query_may_match_document(parent, compounds)
+	absence_compare_query(document, '[data-next-hide-fouc]')
+	absence_compare_query(document, '[data-next-hide-fouc], main')
+	mut item := document.create_element('span')!
+	_ = parent.append_child(item.as_node())!
+	item.set_attribute_value('data-next-hide-fouc', 'yes')
+	assert document.may_have_attribute_name('DATA-NEXT-HIDE-FOUC')
+	assert independent_query_may_match_document(node, compounds)
+	absence_compare_query(document, '[DATA-NEXT-HIDE-FOUC=yes]')
+	assert query_selector_all(node, '[data-next-hide-fouc]').len == 1
+	parent.remove_all_children(false)
+	absence_compare_query(document, '[data-next-hide-fouc]')
+	assert document.may_have_attribute_name('xlink:href')
+	assert document.may_have_attribute_name('é')
+	for i in 0 .. 129 { document.note_element_local_name('custom-${i}') }
+	assert document.may_have_attribute_name('unknown')
+}

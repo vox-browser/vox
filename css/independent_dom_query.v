@@ -73,6 +73,9 @@ fn query_subject_tag_bits(selectors SelectorList) u64 {
 // Same-binary control: use the document's name history for document roots only.
 const retain_document_only_absence_queries = os.getenv('VOX_RETAIN_DOCUMENT_ONLY_ABSENCE_QUERIES') != ''
 
+const retain_attribute_query_walk = os.getenv('VOX_RETAIN_ATTRIBUTE_QUERY_WALK') == '1'
+const trace_attribute_query_skip = os.getenv('VOX_TRACE_ATTRIBUTE_QUERY_SKIP') == '1'
+
 // A document remembers names seen by every element insertion, including
 // adoption and fragment insertion. An absent positive tag rules out a whole
 // compound; removed elements only cause a harmless fallback to the live walk.
@@ -98,6 +101,15 @@ fn independent_query_may_match_document(root &dom.Node, compounds []CompoundSele
 		}
 		mut possible := true
 		for simple in compound.simple_selectors {
+			if simple.type_ == .attribute && tag_name == '' && root.is_document()
+				&& !retain_attribute_query_walk {
+				name := simple.attribute().qualified_name.name.name
+				if !document.may_have_attribute_name(name) {
+					if trace_attribute_query_skip { eprintln('Vox absent query attribute: ${name}') }
+					possible = false
+					break
+				}
+			}
 			if simple.type_ == .attribute && tag_name != ''
 				&& !document.may_have_tag_attribute(tag_name, simple.attribute().qualified_name.name.name) {
 				possible = false
