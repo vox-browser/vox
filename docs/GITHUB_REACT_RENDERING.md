@@ -8507,3 +8507,80 @@ checks (exit and guard 0). Smoke passed 8/11 with inline-node,
 ordered-list and text-decorations still failing (exit and guard 1).
 Local receipts are `docs/performance/github-libjs-20261228-0818.json`
 and `docs/performance/github-libjs-20261228-0818-clean.json`.
+
+### Direct pseudo-element buckets on 28 December 2026
+
+`48ce2385d` records which target indexes contain a rule in the
+corresponding pseudo-element bucket. A matching abstract target can
+answer the candidate query immediately. Selector matching, generated
+content and chained-target fallback still run as before. The production
+worker picked up the edit before commit on dirty `088d02111`, inputs
+`9ddeb31b9d2aec54`, executable `1cf4b9b3519b417b`, 33 parallel production
+C units. The separate `VOX_TRACE_PSEUDO_BUCKET_BITS=1` replay counted
+5,880 shortcuts each for before and after, 5,878 for selection and
+270 for marker. Candidate and control executed LibJS (generations
+1115 and 1180) without a JavaScriptCore context. Native compilation was
+enabled with fresh caches and zero native hits. The candidate still
+had 5,359 pending executables at audit.
+
+`measure_load_parallelism.py --js-engine libjs --windowed --repeat 7
+--control-env VOX_DIRECT_PSEUDO_BUCKET_BITS=0` alternated fresh launches
+through hydrated PNG. At 2× with no extra settle the shortcut won four
+pairs with medians 3279 vs 3306 ms and 28,725,654,658 vs 28,677,103,361
+observed instructions.
+
+| Pseudo bucket bits | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3275, 3247, 3308, 3279, 3250, 4160, 4765 | 28611544073, 28725654658, 28700761559, 28903954989, 28639147548, 29082069555, 28851484601 |
+| Control | 3195, 3292, 3415, 3260, 3306, 4367, 3452 | 28645310476, 28637184285, 28677103361, 28756685516, 28756615557, 29930947808, 28504906610 |
+
+At 1× with one second settle it won three pairs with medians 4329 vs
+4266 ms and 29,599,617,351 vs 28,568,359,893 instructions. Both settings
+gave identical PNGs within each scale. The timing direction reversed
+and both instruction medians increased. Host load ranged from 96 to
+125 on 18 CPUs across the runs. The shortcut avoids bucket lookups
+but these trials establish no page speedup.
+
+| Pseudo bucket bits | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4303, 4290, 4376, 5679, 4245, 4374, 4329 | 28355796723, 28500889042, 29908426981, 29984481450, 28619772171, 29643411079, 29599617351 |
+| Control | 5001, 4262, 4227, 4512, 4247, 4266, 4475 | 28580893000, 28215673046, 28460930703, 28568359893, 28640791343, 28484524340, 28603524595 |
+
+`github_hydrated_render.py --vox-js-engine libjs --repeat 7` used
+original-origin replay `d420582bd13144bc`, scripts enabled, fresh
+profiles and HTTP caches, retained OS caches and one second settle.
+Pinned Brave 159.1.101.67 (`d69e1b728d5b6412`, framework
+`ebc3bdf41591312c`), Vox, native libraries, fixtures and tools were
+checked by hash. Alternating fresh launches included startup and window
+setup through encoded 1024×768 1× document PNG, including audit and
+teardown for Vox and ending at CDP delivery for Brave. Process-tree
+counts are observed lower bounds with missing samples, excluding GPU
+and outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4576, 4376, 6857, 5890, 4262, 4341, 4311 | 27828808946, 27988948164, 29087937965, 27773817763, 27727057152, 27781210218, 27719108029 | 1, 0, 1, 1, 1, 1, 1 |
+| Brave | 3090, 3357, 3637, 4546, 3063, 3009, 2792 | 19305165238, 19800639331, 19389174237, 20023372984, 20045293467, 19529697602, 19369157484 | 2, 0, 2, 0, 2, 1, 3 |
+
+Vox lost all seven pairs. Medians were 4376 vs 3090 ms and
+27,781,210,218 vs 19,529,697,602 observed instructions. Highest Vox
+over lowest Brave was 1.507 for observed counts. All content checks
+passed. Vox missed its pinned reference (`b0d22ce1f8ab25c9`) by
+67,316 pixels every time and Brave (`803c35a688c539cd`) by
+76,880–76,909. No pair qualifies. Browser exits, A/B drivers and
+measurement guard were zero. The comparison driver exited 1. A
+separate live check exited zero with LibJS generation 1057, 75 modules,
+36 rows, 57 commit links, README and latest commit, no JavaScriptCore
+context and zero native hits.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache`. An initial compile exited 1 on
+two unwrapped options. After correction, both settings passed
+`css/pseudo_subject_rule_index_test.v` with default GC and `-gc none`
+and `css/pseudo_candidate_direct_test.v` and
+`css/generated_pseudo_content_candidates_test.v` with default GC.
+Compiler, runtime and guard exits were zero with 3 GiB runtime limits.
+`compare_screenshots.sh` passed all ten SVG checks (exit and guard 0)
+and 8/11 smoke cases (exit and guard 1). Inline-node, ordered-list and
+text-decorations still failed. The local receipt is
+`docs/performance/github-libjs-20261228-0859.json`.
