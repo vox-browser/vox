@@ -29,12 +29,19 @@ fn (table &PositionTable) get(key u64) ?int {
 
 @[direct_array_access]
 fn (mut table PositionTable) set(key u64, position int) {
-	if (table.count + 1) * 4 > table.keys.len * 3 { table.grow() }
+	if table.keys.len == 0 { table.allocate_storage(position_table_initial_capacity) }
 	mask := u64(table.keys.len - 1)
 	mut slot := (key ^ (key >> 31)) & mask
 	for {
 		current := table.positions[slot]
 		if current < 0 {
+			// Only a new key consumes capacity. Updates at the load limit
+			// must keep their existing slot, even after a collision.
+			if (table.count + 1) * 4 > table.keys.len * 3 {
+				table.grow()
+				table.insert_distinct(key, i32(position))
+				return
+			}
 			table.keys[slot] = key
 			table.positions[slot] = i32(position)
 			table.count++
@@ -48,13 +55,26 @@ fn (mut table PositionTable) set(key u64, position int) {
 	}
 }
 
+// Growth already guarantees space and distinct keys.
+@[direct_array_access; inline]
+fn (mut table PositionTable) insert_distinct(key u64, position i32) {
+	mask := u64(table.keys.len - 1)
+	mut slot := (key ^ (key >> 31)) & mask
+	for table.positions[slot] >= 0 {
+		slot = (slot + 1) & mask
+	}
+	table.keys[slot] = key
+	table.positions[slot] = position
+	table.count++
+}
+
 fn (mut table PositionTable) grow() {
-	capacity := if table.keys.len == 0 { position_table_initial_capacity } else { table.keys.len * 2 }
+	capacity := table.keys.len * 2
 	old_keys := table.keys
 	old_positions := table.positions
 	table.allocate_storage(capacity)
 	for slot, position in old_positions {
-		if position >= 0 { table.set(old_keys[slot], int(position)) }
+		if position >= 0 { table.insert_distinct(old_keys[slot], position) }
 	}
 }
 
@@ -78,7 +98,7 @@ fn (mut table PositionTable) reset_for_entries(entries int) {
 	}
 	if table.count > 0 {
 		unsafe {
-			vmemset(table.keys.data, 0, table.keys.len * int(sizeof(u64)))
+			// A negative position hides the old key from every probe.
 			vmemset(table.positions.data, 0xff, table.positions.len * int(sizeof(i32)))
 		}
 	}
