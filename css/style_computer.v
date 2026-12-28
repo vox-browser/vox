@@ -871,18 +871,28 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 		}
 		// Pending-substitution longhands are placeholders for an unresolved
 		// shorthand. The resolved shorthand itself supplies their real values.
-		if opaque_is_pending_substitution(property.value) {
+		is_longhand := computed_interpolation_is_longhand_property(property.property_id)
+		direct := is_longhand && can_assign_typed_longhand(property.value)
+		if !direct && opaque_is_pending_substitution(property.value) {
 			continue
 		}
-		resolved_property_value := resolve_cascade_declaration_value(abstract_element, property.property_id, property.value)
-		if computed_interpolation_is_longhand_property(property.property_id) {
+		resolved_property_value := if direct {
+			if cascade_value_borrow_diagnostics {
+				report_cascade_value_borrow(abstract_element)
+				report_direct_longhand(abstract_element)
+			}
+			property.value
+		} else {
+			resolve_cascade_declaration_value(abstract_element, property.property_id, property.value)
+		}
+		if is_longhand {
 			longhand_id := property.property_id
 			if pe := pseudo_element {
 				if !pseudo_element_supports_property(pe, longhand_id) {
 					continue
 				}
 			}
-			if seen_properties[int(longhand_id)] != 0
+			if !direct && seen_properties[int(longhand_id)] != 0
 				&& opaque_is_pending_substitution(resolved_property_value) {
 				continue
 			}
@@ -893,9 +903,9 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 				physical_property_id = map_logical_alias_to_physical_property(longhand_id, context)
 			}
 
-			if opaque_is_revert(longhand_id, resolved_property_value) {
+			if !direct && opaque_is_revert(longhand_id, resolved_property_value) {
 				cascaded_properties.revert_property(physical_property_id, important, cascade_origin)
-			} else if opaque_is_revert_layer(longhand_id, resolved_property_value) {
+			} else if !direct && opaque_is_revert_layer(longhand_id, resolved_property_value) {
 				cascaded_properties.revert_layer_property_in_context(physical_property_id, important, cascade_origin, layer_name, source_shadow_root)
 			} else {
 				cascaded_properties.set_property(physical_property_id, resolved_property_value, important, cascade_origin, layer_name, source, source_shadow_root)

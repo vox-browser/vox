@@ -123,3 +123,35 @@ fn test_direct_cascade_keyword_checks_preserve_origin_and_layer_reverts() {
 	origin_color := origins.property(.color)?
 	assert voidptr(origin_color) == voidptr(green)
 }
+
+fn test_direct_longhands_keep_mapping_source_and_pending_placeholder_order() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element('div')!
+	target := dom.AbstractElement.new(element, none)
+	mut cascade := CascadedProperties.new()
+	edge := borrowed_cascade_value(.margin_inline_start, '13px')
+	keyword := borrowed_cascade_value(.visibility, 'inherit')
+	unresolved := parse_css_value_logic(.margin, 'var(--edges)')?
+	pending := dom_style_value_from_value_logic(StyleValue(PendingSubstitutionStyleValue.create(unresolved)))
+	invalid := dom_style_value_from_value_logic(StyleValue(GuaranteedInvalidStyleValue.create()))
+	assert can_assign_typed_longhand(edge) == !retain_cascade_value_copies
+	assert can_assign_typed_longhand(keyword) == !retain_cascade_value_copies
+	for special in [pending, invalid, dom_style_value_from_value_logic(unresolved),
+		borrowed_cascade_value(.color, 'revert'), borrowed_cascade_value(.color, 'revert-layer'),
+		&dom.StyleValue{css_text: 'red'}] {
+		assert !can_assign_typed_longhand(special)
+	}
+	properties := [
+		StyleProperty{property_id: .margin_inline_start, value: edge},
+		StyleProperty{property_id: .margin_inline_start, value: pending},
+		StyleProperty{property_id: .visibility, value: keyword},
+		StyleProperty{property_id: .width, value: invalid},
+	]
+	apply_property_list_to_cascade(mut cascade, target, properties, .author, .no, none,
+		voidptr(element), none, LogicalAliasMappingContext{direction: .rtl}, [])
+	assert voidptr(cascade.property(.margin_right)?) == voidptr(edge)
+	assert cascade.property_source(.margin_right) == voidptr(element)
+	assert voidptr(cascade.property(.visibility)?) == voidptr(keyword)
+	assert cascade.property(.width)?.css_text == 'unset'
+}
