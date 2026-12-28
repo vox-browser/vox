@@ -229,8 +229,17 @@ fn available_html_image_natural_size(element &dom.Element) ?css.SizeWithAspectRa
 		return none
 	}
 	image := unsafe { &dom.HTMLImageElement(element) }
-	if !html.html_image_element_is_image_available(image) {
-		return none
+	// Resolving the model also reattaches its adoption hook. Use one lookup
+	// for this read, without retaining a request or dimensions across layouts.
+	model := html.html_image_element_model_for_dom_element(image)
+	if !model.is_image_available() { return none }
+	if !repeat_layout_image_model {
+		if trace_layout_image_model { eprintln('Vox shared image model: size') }
+		if document := image_model_svg_document(element, model) {
+			return svg_background_natural_size(document)
+		}
+		return natural_size_with_aspect_ratio(model.intrinsic_width(), model.intrinsic_height(),
+			model.intrinsic_aspect_ratio())
 	}
 	if document := available_html_svg_image_document(element) {
 		return svg_background_natural_size(document)
@@ -252,7 +261,11 @@ fn available_html_svg_image_document(element &dom.Element) ?&dom.Document {
 	}
 	if !element.as_node().is_html_image_element() { return none }
 	image := unsafe { &dom.HTMLImageElement(element) }
-	decoded := html.html_image_element_model_for_dom_element(image).decoded_image_data() or { return none }
+	return image_model_svg_document(element, html.html_image_element_model_for_dom_element(image))
+}
+
+fn image_model_svg_document(element &dom.Element, model &html.HTMLImageElementModel) ?&dom.Document {
+	decoded := model.decoded_image_data() or { return none }
 	if decoded is html.SVGDecodedImageData {
 		mut isolated := decoded.svg_document
 		isolated.set_font_rendering_policy(element.document().font_rendering_policy())

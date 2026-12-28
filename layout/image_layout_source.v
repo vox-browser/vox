@@ -9,6 +9,9 @@ import platform
 const retain_image_attribute_source_parse = os.getenv('VOX_RETAIN_IMAGE_ATTRIBUTE_SOURCE_PARSE') != ''
 const image_layout_source_diagnostics = os.getenv('VOX_IMAGE_LAYOUT_SOURCE_DIAGNOSTICS') != ''
 
+const repeat_layout_image_model = os.getenv('VOX_REPEAT_LAYOUT_IMAGE_MODEL') == '1'
+const trace_layout_image_model = os.getenv('VOX_TRACE_LAYOUT_IMAGE_MODEL') == '1'
+
 __global image_layout_source_reported_document dom.UniqueNodeID
 
 // A decoded request already owns the selected URL. Parsing srcset first only
@@ -24,8 +27,14 @@ fn image_source_for_layout(element &dom.Element) string {
 fn live_image_source_for_layout(element &dom.Element) ?string {
 	if element.as_node().is_html_image_element() {
 		image := unsafe { &dom.HTMLImageElement(element) }
-		if html.html_image_element_is_image_available(image) {
-			source := html.html_image_element_current_src(image)
+		model := html.html_image_element_model_for_dom_element(image)
+		if model.is_image_available() {
+			source := if repeat_layout_image_model {
+				html.html_image_element_current_src(image)
+			} else {
+				if trace_layout_image_model { eprintln('Vox shared image model: source') }
+				model.current_src()
+			}
 			if source != '' {
 				if !retain_image_attribute_source_parse && image_layout_source_diagnostics {
 					document := element.document()

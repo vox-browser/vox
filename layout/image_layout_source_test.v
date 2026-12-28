@@ -132,3 +132,26 @@ fn test_image_layout_fallback_rechecks_attributes_scale_and_live_request() {
 	box.reset_for_relayout()
 	assert box.source() == 'changed.png'
 }
+
+fn test_layout_image_model_reads_current_availability_and_dimensions() {
+	document, element, model := image_source_test_document()
+	defer { document.finalize() }
+	mut request := model.current_request()
+	request.set_state(.unavailable)
+	assert available_html_image_natural_size(element) == none
+	request.set_state(.partially_available)
+	request.set_current_url('https://images.example/current.png')
+	request.set_preferred_density_corrected_dimensions(html.ImageRequestFloatSize{width: 151, height: 97})
+	first := available_html_image_natural_size(element)?
+	assert first.width?.to_double() == 151
+	assert first.height?.to_double() == 97
+	assert first.aspect_ratio?.to_double() == 151.0 / 97.0
+	request.set_state(.completely_available)
+	request.set_preferred_density_corrected_dimensions(html.ImageRequestFloatSize{width: 40, height: 20})
+	second := available_html_image_natural_size(element)?
+	assert second.aspect_ratio?.to_double() == 2
+	assert live_image_source_for_layout(element)? == 'https://images.example/current.png'
+	request.set_state(.broken)
+	assert available_html_image_natural_size(element) == none
+	assert live_image_source_for_layout(element) == none
+}
