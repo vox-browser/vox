@@ -239,6 +239,16 @@ pub fn (mut resource_loader ResourceLoader) register_about_page(path string, con
 	resource_loader.about_pages[path] = contents.clone()
 }
 
+// Presence only. Consumers still go through load() for policy checks and
+// response handling. Never retain the result across resource publication.
+pub fn (resource_loader &ResourceLoader) has_network_responses() bool {
+	return resource_loader.network_responses.len != 0
+}
+
+pub fn (resource_loader &ResourceLoader) has_network_response(address dom.URL) bool {
+	return address.serialize_for_read() in resource_loader.network_responses
+}
+
 pub fn (mut resource_loader ResourceLoader) register_network_response(url string, response NetworkResponse) {
 	// Completed native resources can arrive during document/paint work. Own
 	// both the map backing and response bytes independently of that scope.

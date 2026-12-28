@@ -424,6 +424,22 @@ struct SVGImageDocumentCacheEntry {
 	document &dom.Document
 }
 
+const retain_missing_svg_requests = os.getenv('VOX_RETAIN_MISSING_SVG_REQUESTS') == '1'
+const trace_svg_store_misses = os.getenv('VOX_TRACE_SVG_STORE_MISSES') == '1'
+
+// An explicit HTTP(S) scheme needs no base resolution to rule out a
+// remote image when there are no published responses of any kind.
+fn remote_image_store_empty(source string) bool {
+	if retain_missing_svg_requests || !(source.starts_with('https://') || source.starts_with('http://')) {
+		return false
+	}
+	if loader.is_initialized() && loader.ResourceLoader.the().has_network_responses() {
+		return false
+	}
+	if trace_svg_store_misses { eprintln('Vox SVG probe: empty store') }
+	return true
+}
+
 // Remote bytes enter through the embedder-populated ResourceLoader store. This
 // performs the translated request filtering and response checks without adding
 // a network transport or blocking network I/O to layout.
@@ -431,6 +447,10 @@ fn remote_svg_image_source(document &dom.Document, image_url dom.URL) ?SVGImageS
 	if !loader.is_initialized() { return none }
 	mut fetch_url := image_url
 	fetch_url.set_fragment(none)
+	if !retain_missing_svg_requests && !loader.ResourceLoader.the().has_network_response(fetch_url) {
+		if trace_svg_store_misses { eprintln('Vox SVG probe: absent URL') }
+		return none
+	}
 	mut request := loader.LoadRequest.create(http.HeaderList.create())
 	request.set_url(fetch_url)
 	request.set_source_url(document.url)
@@ -460,7 +480,7 @@ fn remote_svg_image_source(document &dom.Document, image_url dom.URL) ?SVGImageS
 }
 
 fn svg_image_source_for_source(document &dom.Document, source string) ?SVGImageSource {
-	if source.len == 0 {
+	if source.len == 0 || remote_image_store_empty(source) {
 		return none
 	}
 	trimmed_source := source.trim_space()
@@ -597,7 +617,7 @@ fn parse_svg_image_document_with_owner(image_source SVGImageSource, color_scheme
 }
 
 fn image_intrinsic_size_for_source(document &dom.Document, source string) ?css.SizeWithAspectRatio {
-	if source.len == 0 {
+	if source.len == 0 || remote_image_store_empty(source) {
 		return none
 	}
 	// The sizing result contains only numbers. URL data, decoded file bytes

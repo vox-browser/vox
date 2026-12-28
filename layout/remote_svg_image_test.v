@@ -136,3 +136,34 @@ fn test_native_svg_image_probes_release_url_and_response_storage() {
 		assert resolved.serialize() == 'https://svg-probe.test/assets/images/piece.png'
 	}
 }
+
+fn test_remote_svg_misses_observe_later_publication_and_policy() {
+	mut store := loader.initialize()
+	mut document := dom.Document.create(dom.URL{value: 'https://late-svg.test/base/'})
+	defer { document.finalize() }
+	address := 'https://late-svg.test/icon?version=2'
+	source := address + '#symbol'
+	assert remote_image_store_empty(source) == !retain_missing_svg_requests
+	assert !remote_image_store_empty('data:image/svg+xml,abc')
+	assert image_intrinsic_size_for_source(document, source) == none
+	assert svg_image_document_for_source(document, source) == none
+	response := loader.NetworkResponse{
+		data: remote_svg_source.bytes()
+		headers: [http.Header{ name: 'Content-Type', value: 'image/svg+xml' }]
+	}
+	store.register_network_response('https://late-svg.test/icon?version=1', response)
+	assert image_intrinsic_size_for_source(document, source) == none
+	store.register_network_response(address, response)
+	assert !remote_image_store_empty(source)
+	size := image_intrinsic_size_for_source(document, '../icon?version=2#symbol')?
+	assert size.width?.to_double() == 32
+	mut svg := svg_image_document_for_source(document, source)?
+	defer { svg.finalize() }
+	assert svg.url.serialize() == source
+	store.register_network_response(address, loader.NetworkResponse{status_code: 404})
+	assert image_intrinsic_size_for_source(document, source) == none
+	blocked := 'https://late-svg.test:25/icon.svg'
+	store.register_network_response(blocked, response)
+	assert svg_image_document_for_source(document, blocked) == none
+	assert store.pending_loads() == 0
+}
