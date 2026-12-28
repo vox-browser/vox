@@ -38,6 +38,11 @@ fn test_url_snapshot_value_edits_cannot_reuse_blob_entry_metadata() {
 		environment: liburl.BlobURLEnvironment{ origin: owner }
 	})
 	mut value := url_from_record(record)
+	value.set_fragment(none)
+	assert value.parsed()?.origin().is_same_origin(owner)
+	value.set_fragment('a b')
+	assert value.fragment()? == 'a%20b'
+	value.set_fragment(none)
 	assert value.parsed()?.origin().is_same_origin(owner)
 	assert URL{ value: value.value }.parsed()?.blob_url_entry() == none
 	mut supplied := value.parsed()?
@@ -94,4 +99,34 @@ fn test_url_snapshot_cache_handles_concurrent_readers_and_insertions() {
 	for result in workers.wait() {
 		assert result
 	}
+}
+
+fn test_url_fragment_snapshot_handles_edits_aliases_and_empty_fragments() {
+	mut value := URL{value: 'HTTPS://EXAMPLE.org:443/a/../b?q'}
+	value.set_fragment(none)
+	assert value.value == 'https://example.org/b?q'
+	before := platform.thread_arena_usage().used
+	for _ in 0 .. 32 {
+		assert value.fragment() == none
+		value.set_fragment(none)
+	}
+	$if prealloc {
+		if !copy_url_fragment_record && !trace_url_fragment_snapshot {
+			assert platform.thread_arena_usage().used == before
+		}
+	}
+	original := value
+	value.set_fragment('')
+	assert value.fragment()? == ''
+	assert value.value == 'https://example.org/b?q#'
+	assert original.fragment() == none
+	value.set_fragment(none)
+	assert value.value == original.value
+	value.value = 'https://example.org/new#edited'
+	assert value.fragment()? == 'edited'
+	value.set_fragment(none)
+	assert value.value == 'https://example.org/new'
+	value.value = 'invalid relative input'
+	value.set_fragment(none)
+	assert value.value == 'invalid relative input'
 }

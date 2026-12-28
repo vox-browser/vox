@@ -193,14 +193,34 @@ pub fn (a URL) ==(b URL) bool {
 	return left == right
 }
 
+const copy_url_fragment_record = os.getenv('VOX_COPY_URL_FRAGMENT_RECORD') == '1'
+const trace_url_fragment_snapshot = os.getenv('VOX_TRACE_URL_FRAGMENT_SNAPSHOT') == '1'
+
 pub fn (u URL) fragment() ?string {
-	parsed := u.parsed() or { return none }
-	return parsed.fragment
+	if copy_url_fragment_record {
+		parsed := u.parsed() or { return none }
+		return parsed.fragment
+	}
+	snapshot := u.parsed_snapshot() or { return none }
+	if trace_url_fragment_snapshot { eprintln('Vox URL fragment read') }
+	return snapshot.record.fragment
 }
 
 pub fn (mut u URL) set_fragment(fragment ?string) {
-	parsed := u.parsed() or { return }
-	u = url_from_record(parsed.with_fragment(fragment))
+	if copy_url_fragment_record {
+		parsed := u.parsed() or { return }
+		u = url_from_record(parsed.with_fragment(fragment))
+		return
+	}
+	snapshot := u.parsed_snapshot() or { return }
+	// Clearing an absent fragment still canonicalizes a serialized-only
+	// input. A trailing '#' is a present empty fragment and must be removed.
+	if fragment == none && snapshot.record.fragment == none {
+		if trace_url_fragment_snapshot { eprintln('Vox URL fragment already absent') }
+		u = URL{value: snapshot.source, record_: snapshot}
+		return
+	}
+	u = url_from_record(snapshot.record.with_fragment(fragment))
 }
 
 pub fn url_from_record(record liburl.URL) URL {
