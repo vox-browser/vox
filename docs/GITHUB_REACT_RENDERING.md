@@ -7893,3 +7893,87 @@ were 47714166, 47761129, 47660980, 47518024, 47466262, 47801654,
 3.890 ms. Both had outliers above 7 ms. This measures tokenization
 alone. Local receipts and probe source are in
 `docs/performance/github-libjs-20261228-0148.json`.
+
+### 2026-12-28 lower-load follow-up before the LibJS position table change
+
+A new production build at dirty HEAD `d94225480` (33 parallel C units
+with `-prod`, inputs `3883d5b7c6951940`, executable `1a3049207fd3cfe6`)
+ran against the same pinned Brave 159.1.101.67 and archive
+`d420582bd13144bc` as above. The leased bundle, libraries, tools,
+resources and unchanged references passed hash checks. The prior failed
+cohort stands. This run used `github_hydrated_render.py --vox-js-engine
+libjs --repeat 7`, alternating fresh launches through hydrated document
+PNG, 1024×768 at 1×, one second settle, original-origin replay with
+scripts enabled, fresh profiles and HTTP caches and retained OS caches.
+Vox includes audit and teardown. Brave ends at CDP delivery. Process-tree
+counts are observed lower bounds excluding GPU and external services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3337, 3473, 3431, 4993, 5512, 4750, 4930 | 27448105716, 27532934037, 27456970389, 28204798791, 28638412332, 27802208591, 28151083180 | 0, 1, 1, 1, 1, 1, 0 |
+| Brave | 3130, 2480, 2556, 2692, 2826, 3195, 6074 | 21717605626, 20389345797, 20664907724, 20172632447, 20614224728, 20917035622, 20478809968 | 2, 1, 1, 1, 1, 1, 1 |
+
+All content audits passed and all browsers exited zero. Load rose from
+4.6 to 26.4. Median times were 4750 vs 2826 ms. Median instructions were
+27,802,208,591 vs 20,614,224,728 with worst observed ratio 1.420. Vox
+missed its reference by 67,316 pixels each time. Brave missed by 76,889
+in the sixth pair and 76,888 otherwise. Driver exit 1, enclosing script
+and guard exit 0. The comparison failed.
+
+The separate instrumented 2× capture ran LibJS generation 1084 with
+persistent native caching, zero hits and no JavaScriptCore context.
+Subtracting nested thread stages left 6.12 billion instructions in
+JavaScript execution and bindings and 2.26 billion in flow layout.
+Live GitHub reached generation 1178, 75 modules, zero hits and no
+JavaScriptCore context with 36 rows, 54 commit links, latest commit and
+README (exit 0). Screenshot smoke passed 8/11, with the same three
+differences as above (script and guard exit 1). Local evidence is in
+`docs/performance/github-libjs-20261228-0424.json`.
+
+### LibJS position table checks
+
+`193b6e650` avoids resizing on updates at the 75% load limit, reinserts
+known distinct keys during growth and clears only the occupied-slot
+markers on reuse. The collision test verifies that 12 entries remain
+in 16 slots after updating the last key across a wraparound, then grow
+to 32 slots on the 13th distinct key. It checks that reuse exposes no
+old keys, including when the new entry stores position zero.
+
+V 0.5.3 `b8ab354` with `-memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache` built `libjs/position_table_test.v` under
+default GC and `-gc none` and the indexed_properties, property_lookup
+and binding_lookup test files under default GC. Compilers, tests and
+guards exited zero. The unchanged `v -memory-limit 10G -enable-globals
+run tools/libjs_ast_corpus.v --all` matched 99/100 (driver and guard 1).
+The same classes.js constructor still lacks uses-this-from-environment.
+No preallocation-specific unit run or isolated site speedup claim.
+
+### Production comparison including the table change
+
+Two builds were superseded after inputs changed. The published 33-unit
+parallel production build at dirty HEAD `53b8762d8` (inputs
+`0972d1d963aac739`, executable `bed224a867877fad`) includes the table
+change and intervening paint changes. The same pinned launch-through-PNG
+protocol, versions of the comparison tools, Brave, page and references
+were used. Host load was 92.1–108.5. The builds and contention differ,
+so changes across cohorts cannot be attributed to the table optimization.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4576, 4467, 4427, 4397, 4352, 4410, 4538 | 27921619472, 27791942437, 27924775830, 27926701908, 27811160835, 29145620151, 28278457474 | 1, 1, 1, 1, 1, 0, 1 |
+| Brave | 3134, 2716, 2711, 2748, 2740, 2696, 2688 | 21407843749, 20947326582, 19908435758, 20566352353, 20289761599, 20474804671, 20391138636 | 2, 3, 0, 3, 2, 3, 1 |
+
+All 14 processes exited zero with validated content. Vox was slower
+in every pair, with medians of 4427 vs 2716 ms and 27,924,775,830 vs
+20,474,804,671 observed instructions (worst ratio 1.464). Vox missed by
+67,316 pixels throughout and Brave by 76,889 in the fourth pair and
+76,888 otherwise. Driver 1, enclosing script and guard 0. No acceptance.
+
+Separate diagnostics confirmed LibJS generation 1104 with persistent
+native caching, zero hits and no JavaScriptCore context. Exclusive thread
+counts included 5.68 billion instructions in JavaScript execution and
+bindings and 2.83 billion in flow layout. Live generation 985 executed
+75 modules with zero hits and no JSC context, 36 rows, 54 commit links,
+latest commit and README (exit 0). Screenshot smoke again passed 8/11
+with unchanged differences (script and guard 1). Local receipts are in
+`docs/performance/github-libjs-20261228-0432.json`.
