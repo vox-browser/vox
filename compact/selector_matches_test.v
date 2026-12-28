@@ -1,7 +1,9 @@
 module main
 
 import browserjs
+import dom
 import html
+import loader
 import platform
 
 fn test_compact_matches_preserves_pending_edits_created_nodes_errors_and_native_updates() {
@@ -145,4 +147,32 @@ globalThis.tagMatchesPassed=true;
 '], runtime, mut messages)
 	assert messages == []string{}
 	assert runtime.evaluate_host('tagMatchesPassed')! == 'true'
+}
+
+fn test_repeated_tag_selectors_recheck_element_state_and_errors() {
+	if !loader.is_initialized() { loader.initialize() }
+	url := dom.URL{ value: 'https://selectors.test/' }
+	for engine in [browserjs.Engine.libjs, .javascriptcore] {
+		mut document := html.parse_navigation_document('<!doctype html><div></div><span></span>', url, url.origin(), none)!
+		mut runtime := browserjs.Runtime.create_with_engine(engine)
+		defer { runtime.close(); document.finalize() }
+		runtime.bind_scripting_environment(unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) })!
+		mut messages := []string{}
+		run_document_javascript(document, url.value, [r'
+const d=document.querySelector("div"),s=document.querySelector("span");
+for(let i=0;i<2;i++){
+ if(!d.matches("div")||s.matches("div")||d.matches("constructor"))throw Error("tag");
+ if(s.matches("div[data-x]")||d.matches("div[data-x]"))throw Error("absent");
+ d.setAttribute("data-x","yes");
+ if(!d.matches("div[data-x]")||s.matches("div[data-x]"))throw Error("present");
+ d.removeAttribute("data-x");
+ let threw=false;
+ try{d.matches("[");}catch(e){threw=e.name==="SyntaxError";}
+ if(!threw)throw Error("invalid selector");
+}
+globalThis.repeatPassed=true;
+'], runtime, mut messages)
+		assert messages == []string{}
+		assert runtime.evaluate_host('repeatPassed')! == 'true'
+	}
 }
