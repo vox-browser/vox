@@ -1,36 +1,14 @@
-@[has_globals]
 module main
 
 import ggshape
-import layout
 import math
-
-__global document_svg_grid = DocumentGeometryGrid{}
-
-// Distant chunks can be split by the layerizer's sparsity threshold without
-// creating a separate compositor surface. Their SVGs still share the root
-// tile origin and full scroll extent, even on a page with no painted backdrop.
-fn svg_batch_raster_grid(current DocumentGeometryGrid, root ChromiumRasterGrid,
-	layer &layout.ChromiumRasterLayer) DocumentGeometryGrid {
-	if layer.composited_contents || layer.scroll_contents || layer.legacy_raster
-		|| root.columns <= 0 || root.rows <= 0 {
-		return current
-	}
-	return DocumentGeometryGrid{
-		width: root.tile_width
-		height: root.tile_height
-		columns: root.columns
-		rows: root.rows
-		clips_negative_origin: true
-	}
-}
 
 // Mesh vertices round in tile coordinates. Keep the whole SVG batch on the
 // owning tile's sample grid, even when only a few pixels are transferred.
 fn draw_document_svg_tiles(pixels &u8, width i32, height i32, pitch i32, flags i32,
 	first_x int, first_y int, paths &C.VoxGraphitePath, count i32, parent &f32,
 	viewport &f32, clips [][12]f32) i32 {
-	grid := document_svg_grid
+	grid := document_picture_grid
 	x0 := first_x - int(math.round(grid.origin_x))
 	y0 := first_y - int(math.round(grid.origin_y))
 	if pixels == unsafe { nil } || parent == unsafe { nil } || pitch < width * 4

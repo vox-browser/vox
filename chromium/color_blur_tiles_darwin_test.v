@@ -1,6 +1,7 @@
 // vtest build: macos
 module main
 
+import layout
 import math
 import painting
 
@@ -201,6 +202,34 @@ fn split_blur_rectangle() []u8 {
 		}
 	}
 	return src
+}
+
+fn test_sparse_shadow_rows_share_the_root_blur_grid_until_composited() {
+	// Without a painted background the layerizer splits the distant rows
+	// into separate 704x64 chunks. The blur still crosses y=255 and y=509.
+	root := chromium_raster_grid([], 800, 600, 800, 600, 0, 0, 1)
+	src := split_blur_rectangle()
+	ops := [
+		C.NativeCSSFilterOperation{kind: 0, first: 7},
+		C.NativeCSSFilterOperation{kind: 1, first: 4.5, second: -3.25,
+			red: f32(39) / 255, green: f32(54) / 255, blue: f32(120) / 255, alpha: f32(168) / 255},
+	]
+	for sample in [[199, 67, 255, 202, 214, 250], [499, 60, 494, 177, 192, 237]] {
+		local := DocumentGeometryGrid{width: 704, height: 64, columns: 1, rows: 1,
+			origin_x: 48, origin_y: f64(sample[0])}
+		grid := picture_raster_grid(local, root, &layout.ChromiumRasterLayer{})
+		assert grid.clips_negative_origin
+		assert grid.rows == 3
+		top := i32(sample[0] - 25)
+		mut dst := []u8{len: 114 * 102 * 4, init: 255}
+		assert draw_document_blur_chain(src.data, 256, dst.data, 114, 102, 0, ops.data, 2,
+			1, 25, 23, top, i32(grid.width), i32(grid.height), i32(grid.columns), i32(grid.rows), dst.data) == 1
+		p := ((sample[2] - top) * 114 + sample[1] - 23) * 4
+		for c in 0 .. 3 {
+			assert math.abs(int(dst[p + c]) - sample[c + 3]) <= 1, 'channel=${c} actual=${dst[p + c]}'
+		}
+		assert picture_raster_grid(local, root, &layout.ChromiumRasterLayer{composited_contents: true}) == local
+	}
 }
 
 fn test_full_resolution_blur_passes_its_kernel_bounds_to_the_next_grid() {

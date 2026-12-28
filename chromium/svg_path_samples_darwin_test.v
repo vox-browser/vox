@@ -126,7 +126,7 @@ fn test_filled_oval_does_not_request_an_msaa_pass() {
 fn test_svg_batch_uses_page_grid_for_sparse_chunks_and_local_grid_for_composited_content() {
 	root := chromium_raster_grid([], 1440, 900, 1440, 900, 0, 0, 1)
 	local := DocumentGeometryGrid{width: 128, height: 128, columns: 1, rows: 1, origin_x: 680}
-	grid := svg_batch_raster_grid(local, root, &layout.ChromiumRasterLayer{})
+	grid := picture_raster_grid(local, root, &layout.ChromiumRasterLayer{})
 	assert grid.width == 1472 && grid.height == 256 && grid.columns == 1 && grid.rows == 4
 	assert grid.origin_x == 0 && grid.origin_y == 0
 	for layer in [
@@ -134,15 +134,15 @@ fn test_svg_batch_uses_page_grid_for_sparse_chunks_and_local_grid_for_composited
 		layout.ChromiumRasterLayer{scroll_contents: true},
 		layout.ChromiumRasterLayer{legacy_raster: true},
 	] {
-		assert svg_batch_raster_grid(local, root, &layer) == local
+		assert picture_raster_grid(local, root, &layer) == local
 	}
-	assert svg_batch_raster_grid(local, ChromiumRasterGrid{}, &layout.ChromiumRasterLayer{}) == local
+	assert picture_raster_grid(local, ChromiumRasterGrid{}, &layout.ChromiumRasterLayer{}) == local
 }
 
 fn test_svg_batch_preserves_dashed_curve_samples_on_the_document_tile() {
-	old := document_svg_grid
-	defer { document_svg_grid = old }
-	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	old := document_picture_grid
+	defer { document_picture_grid = old }
+	document_picture_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
 	mut document := html.parse_document('<!doctype html><style>body{margin:0}</style>
 		<svg style="position:absolute;left:680.546875px;top:405.625px;width:34px;height:34px" viewBox="0 0 20 20">
 		<path d="M2 10C2 0 18 0 18 10L10 18Z" fill="red" stroke="#345"
@@ -170,9 +170,9 @@ fn test_svg_batch_preserves_dashed_curve_samples_on_the_document_tile() {
 }
 
 fn test_svg_batch_crossing_tile_gutters_blends_each_pixel_once() {
-	old := document_svg_grid
-	defer { document_svg_grid = old }
-	document_svg_grid = DocumentGeometryGrid{
+	old := document_picture_grid
+	defer { document_picture_grid = old }
+	document_picture_grid = DocumentGeometryGrid{
 		width: 64
 		height: 64
 		columns: 2
@@ -201,9 +201,9 @@ fn test_svg_batch_crossing_tile_gutters_blends_each_pixel_once() {
 }
 
 fn test_inline_svg_round_clip_keeps_gradient_coverage_on_document_tile() {
-	old := document_svg_grid
-	defer { document_svg_grid = old }
-	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	old := document_picture_grid
+	defer { document_picture_grid = old }
+	document_picture_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
 	mut document := html.parse_document('<!doctype html><style>body{margin:0}
 		div{position:absolute;left:80.546875px;top:530.625px;width:55px;height:55px;
 			overflow:hidden;border-radius:50%}svg{display:block}</style>
@@ -234,9 +234,9 @@ fn test_inline_svg_round_clip_keeps_gradient_coverage_on_document_tile() {
 }
 
 fn test_svg_group_resolves_fill_and_stroke_before_rounded_clip() {
-	old := document_svg_grid
-	defer { document_svg_grid = old }
-	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	old := document_picture_grid
+	defer { document_picture_grid = old }
+	document_picture_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
 	// Chromium samples at (739,731) and (711,433). The first detects
 	// clipping the paints independently, the second forcing parent MSAA.
 	for i, size in [80, 34] {
@@ -298,9 +298,9 @@ fn test_svg_image_clip_keeps_fractional_radii_relative_to_the_fitted_image() {
 }
 
 fn test_rounded_svg_background_uses_parent_clip_coverage_on_restore() {
-	old := document_svg_grid
-	defer { document_svg_grid = old }
-	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	old := document_picture_grid
+	defer { document_picture_grid = old }
+	document_picture_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
 	mut document := html.parse_document('<!doctype html><style>body{margin:0}svg{display:block}</style><svg width="24" height="24">
 		<path d="M1 1H23V23H1Z" fill="#e62f5d" stroke="#129ac2" stroke-width="2.25"
 			stroke-linejoin="round"/></svg>')

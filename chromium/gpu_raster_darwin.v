@@ -3,6 +3,7 @@ module main
 
 import cpuraster
 import ggshape
+import layout
 import math
 import os
 import platform
@@ -19,6 +20,26 @@ struct DocumentGeometryGrid {
 }
 
 __global document_geometry_grid = DocumentGeometryGrid{}
+
+__global document_picture_grid = DocumentGeometryGrid{}
+
+// Distant chunks can be split by the layerizer's sparsity threshold without
+// creating a separate compositor surface. SVG batches and CSS filters still
+// share the root tile origin and scroll extent on a page with no backdrop.
+fn picture_raster_grid(current DocumentGeometryGrid, root ChromiumRasterGrid,
+	layer &layout.ChromiumRasterLayer) DocumentGeometryGrid {
+	if layer.composited_contents || layer.scroll_contents || layer.legacy_raster
+		|| root.columns <= 0 || root.rows <= 0 {
+		return current
+	}
+	return DocumentGeometryGrid{
+		width: root.tile_width
+		height: root.tile_height
+		columns: root.columns
+		rows: root.rows
+		clips_negative_origin: true
+	}
+}
 
 fn set_document_geometry_grid(grid ChromiumRasterGrid, origin_x f64, origin_y f64, content_height f64, scale f64, clips_negative_origin bool) {
 	document_geometry_grid = DocumentGeometryGrid{

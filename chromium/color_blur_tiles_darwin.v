@@ -3,10 +3,10 @@ module main
 import ggshape
 import math
 
-// Non-composited opacity groups have no independent grid. Their filter
-// input still follows the document's tile rows and scroll position.
+// Sparse chunks in a single picture share a sampling grid. An opacity
+// group without a selected picture still follows the root scroll position.
 fn (app &BrowserApp) try_end_chromium_blur(page_x f32, page_y f32) i32 {
-	grid := document_geometry_grid
+	grid := document_picture_grid
 	if grid.height <= 2 && app.chromium_raster_grids.len > 0 {
 		root := app.chromium_raster_grids[0]
 		return C.native_try_end_chromium_blur(page_x, f64(page_y) - app.scroll_y,
