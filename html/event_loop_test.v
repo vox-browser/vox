@@ -58,6 +58,27 @@ fn test_task_queue_runs_runnable_tasks_in_order() {
 	assert queue.is_empty()
 }
 
+fn test_turn_selection_respects_pause_and_nested_rendering() {
+	mut event_loop := EventLoop.create(.window)
+	mut queue := event_loop.task_queue()
+	render := Task.create(.rendering, none, fn () {})
+	timer := Task.create(.timer_task, none, fn () {})
+	idle := Task.create(.idle_task, none, fn () {})
+	queue.add(render)
+	queue.add(timer)
+	queue.add(idle)
+	event_loop.execution_paused = true
+	assert queue.take_for_turn() == none
+	event_loop.execution_paused = false
+	event_loop.running_rendering_task = true
+	assert queue.take_for_turn() or { panic('missing timer') }.id() == timer.id()
+	assert queue.take_for_turn() or { panic('missing idle task') }.id() == idle.id()
+	assert queue.take_for_turn() == none
+	event_loop.running_rendering_task = false
+	assert queue.take_for_turn() or { panic('missing rendering task') }.id() == render.id()
+	assert queue.is_empty()
+}
+
 fn test_idle_tasks_wait_behind_runnable_regular_tasks() {
 	mut event_loop := EventLoop.create(.window)
 	mut queue := event_loop.task_queue()
