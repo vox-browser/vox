@@ -9,7 +9,6 @@ const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOL
 const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
 const namespace_binding_hints = os.getenv('VOX_LIBJS_NAMESPACE_BINDING_HINTS') != '0'
 const trace_namespace_binding_hints = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_HINTS') == '1'
-const direct_namespace_values = os.getenv('VOX_LIBJS_DIRECT_NAMESPACE_VALUES') != '0'
 const direct_namespace_getters = os.getenv('VOX_LIBJS_DIRECT_NAMESPACE_GETTERS') != '0'
 const trace_namespace_getters = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_GETTERS') == '1'
 const module_namespace_index_minimum = 16
@@ -159,7 +158,6 @@ fn (resolution ResolvedModuleExport) binding_value(mut vm VM) !Value {
 struct ModuleNamespaceProperty {
 	key PropertyName
 	getter Value
-	binding ?&ModuleImportBinding
 }
 
 @[inline]
@@ -276,27 +274,12 @@ fn sort_module_namespace_names(mut names []Utf16String) {
 // A named export has the same live target as an indirect import. Retain
 // only its slot number, never a value or a pointer into the binding vector.
 // Resolve lazily because a cycle can expose a namespace during linking.
-// A successful read of a local binding cannot call author code. Revalidate
-// the live environment and slot each time. Leave errors to the real getter
-// so that exception stacks, profiling and stack limits remain observable.
-fn (property &ModuleNamespaceProperty) initialized_value(vm &VM) ?Value {
-	$if test { if builtin_profile_enabled { return none } }
-	mut binding := property.binding or { return none }
-	if native_function_profile_enabled || vm.did_reach_stack_space_limit() { return none }
-	stack := &vm.interpreter_stack_
-	if stack.top_ + frame_size_in_bytes(0) > stack.limit { return none }
-	environment := binding.target.module_environment or { return none }
-	slot := binding.direct_target_binding(environment)
-	if slot == unsafe { nil } || !slot.initialized { return none }
-	return slot.value
-}
-
-fn namespace_export_getter(resolved ResolvedModuleExport) (NativeFunctionPointer, ?&ModuleImportBinding) {
+fn namespace_export_getter(resolved ResolvedModuleExport) NativeFunctionPointer {
 	if !namespace_binding_hints || resolved.namespace {
-		return fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) }, none
+		return fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) }
 	}
 	mut binding := &ModuleImportBinding{target: resolved.target, target_name: resolved.name}
-	getter := fn [mut binding] (mut vm VM) !Value {
+	return fn [mut binding] (mut vm VM) !Value {
 		mut environment := binding.target.module_environment or {
 			return vm.throw_error(.reference_error, 'Module has no environment')
 		}
@@ -309,7 +292,6 @@ fn namespace_export_getter(resolved ResolvedModuleExport) (NativeFunctionPointer
 		}
 		return environment.get_binding_value(mut vm, binding.target_name, true)
 	}
-	return getter, ?&ModuleImportBinding(binding)
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
@@ -329,10 +311,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 		key := PropertyName.from_utf16(name)
 		// Namespace creation fixes the target binding. Read its current value
 		// on every access, including before the target has been initialized.
-		behaviour, binding := namespace_export_getter(resolved)
 		getter := NativeFunction.create(mut vm,module_record.module_realm,module_record.module_realm.function_prototype,
-			behaviour,0,key,'get')
-		properties << ModuleNamespaceProperty{key, Value.from_object(getter.object), binding}
+			namespace_export_getter(resolved),0,key,'get')
+		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
 	mut namespace_properties := &ModuleNamespaceProperties{properties: properties}
 	namespace_properties.index_properties()
