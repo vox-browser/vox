@@ -3,6 +3,8 @@ module layout
 import os
 import platform
 
+const direct_chunk_compare = os.getenv('VOX_DIRECT_CHUNK_COMPARE') != '0'
+const trace_direct_chunk_compare = os.getenv('VOX_TRACE_DIRECT_CHUNK_COMPARE') == '1'
 const skip_short_shaping_context = os.getenv('VOX_SKIP_SHORT_SHAPING_CONTEXT') != '0'
 const trace_short_shaping_context = os.getenv('VOX_TRACE_SKIP_SHORT_SHAPING_CONTEXT') == '1'
 
@@ -30,6 +32,27 @@ fn (iterator &InlineLevelIterator) chromium_single_script_context_run(text_node 
 		text_node.text_for_rendering(), 0)
 }
 
+// Chunk offsets count UTF-16 units. They are byte offsets only when the
+// entire source is ASCII. Keep borrowed text within the comparison.
+@[inline]
+fn chromium_chunk_matches_source(text string, units []u16, start int, length int, view string) bool {
+	limit := if units.len == 0 { text.len } else { units.len }
+	if start < 0 || start > limit || length < 0 || length > limit - start { return false }
+	if units.len == 0 {
+		if !direct_chunk_compare { return view == text[start..start + length] }
+		if trace_direct_chunk_compare { eprintln('VOX_DIRECT_CHUNK_COMPARE ascii') }
+		return view.len == length && view == unsafe { text.substr_unsafe(start, start + length) }
+	}
+	if direct_chunk_compare && view.len == length && view.is_ascii() {
+		if trace_direct_chunk_compare { eprintln('VOX_DIRECT_CHUNK_COMPARE mixed') }
+		for i, byte_ in view {
+			if units[start + i] != u16(byte_) { return false }
+		}
+		return true
+	}
+	return view == string_from_utf16_code_units_for_line_box(units[start..start + length])
+}
+
 fn (iterator &InlineLevelIterator) chromium_context_run_for_text(text_node &TextNode,
 	chunks []TextNodeChunk, text string, text_start int) ?&platform.GlyphRun {
 	if chunks.len < 2 { return none }
@@ -52,13 +75,7 @@ fn (iterator &InlineLevelIterator) chromium_context_run_for_text(text_node &Text
 			return none
 		}
 		start := chunk.start - text_start
-		if units.len > 0 {
-			if start + chunk.length > units.len || chunk.view !=
-				string_from_utf16_code_units_for_line_box(units[start..start + chunk.length]) {
-				return none
-			}
-		} else if start + chunk.length > text.len
-			|| chunk.view != text[start..start + chunk.length] {
+		if !chromium_chunk_matches_source(text, units, start, chunk.length, chunk.view) {
 			return none
 		}
 	}

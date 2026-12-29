@@ -484,3 +484,24 @@ fn test_a_chunks_leading_space_continues_the_script_before_it() {
 		assert iterator.shape_chunk_text_for_layout(text_node, 0, 0, 0, 0, ' VK', latin, .ltr).glyph_run.width() == whole.width()
 	}
 }
+
+fn test_context_chunk_comparison_matches_materialized_source_ranges() {
+	for text in ['AB\x00CD', 'Что-то A\x00V', '😀AVé', 'Ã©'] {
+		units := utf16_code_units_for_line_box(text)
+		for start in 0 .. units.len + 1 {
+			for end in start .. units.len + 1 {
+				expected := string_from_utf16_code_units_for_line_box(units[start..end])
+				for view in [expected, '', 'AV', 'é', 'A\x00V', 'A\x00B', expected + 'x'] {
+					assert chromium_chunk_matches_source(text, units, start, end - start, view) == (view == expected)
+					if text.is_ascii() {
+						assert chromium_chunk_matches_source(text, [], start, end - start, view) == (view == expected)
+					}
+				}
+			}
+		}
+	}
+	assert !chromium_chunk_matches_source('AV', [], -1, 1, 'A')
+	assert !chromium_chunk_matches_source('AV', [], 1, -1, '')
+	assert !chromium_chunk_matches_source('AV', [], 1, max_int, 'V')
+	assert !chromium_chunk_matches_source('é', [u16(0xe9)], 1, 1, '')
+}
