@@ -850,6 +850,15 @@ fn test_fractional_resize_preserves_the_shared_shadow_crop_origin() {
 		[[720, 562, 209, 161, 163], [720, 567, 238, 207, 167], [719, 564, 211, 181, 172]])
 }
 
+fn test_wide_shadow_merge_preserves_coverage_at_the_viewport_edges() {
+	// Chromium 157 at 800x600. Contrast after the merge amplifies
+	// half-byte rounding on the first visible row and column.
+	check_split_blur_shadow(369, 56, 63, 39, 50.125, 162, 178,
+		[[448, 0, 249, 233, 168], [451, 0, 250, 232, 169], [454, 0, 250, 232, 169]])
+	check_split_blur_shadow(68, 343, 25, 65, 48.125, 156, 0,
+		[[0, 354, 253, 236, 170], [0, 364, 251, 235, 169], [0, 386, 251, 235, 169]])
+}
+
 fn check_split_blur_shadow(x int, y int, w int, h int, sigma f32, pad int, alpha int, samples [][]int) {
 	mut src := []u8{len: w * h * 4}
 	for i in 0 .. w * h {

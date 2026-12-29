@@ -154,14 +154,15 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 		}
 	} else {
 		mut mapping := identity
+		mut edge := [4]i32{}
 		for index, stage in stages {
 			first := passes.len
 			mapping = append_wide_blur(mut passes, stage, i32(count), mapping, rows,
-				index == stages.len - 1)
+				index == stages.len - 1, mut edge)
 			passes[first].matrices = stage.input_matrices.data
 			passes[first].matrix_count = i32(stage.input_matrices.len)
 		}
-		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping, unsafe { nil }, 0, [4]i32{}}
+		passes << C.VoxBlurPass{width, output_height, 0, 0, mapping, unsafe { nil }, 0, edge}
 	}
 	// Full-resolution blurs resolve to bytes before compositing the two
 	// shadow layers. Wide blurs already end in a separate resample.
@@ -256,7 +257,7 @@ pub fn wide_blur_outset(length i32, sigma f32) int {
 // Map each new grid directly into the preceding texture. Enlarging that
 // texture to device pixels first would interpolate and round the colors twice.
 fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
-	previous [4]f32, rows ColorBlurRows, last bool) [4]f32 {
+	previous [4]f32, rows ColorBlurRows, last bool, mut edge [4]i32) [4]f32 {
 	scale := f32(4) / stage.sigma
 	mut steps := blur_downsample_steps(scale)
 	cx := f32(stage.ink_x) + f32(stage.ink_width) * .5
@@ -319,9 +320,32 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		return [current, current, x + pad - cx * current, y + pad + (offset - cy) * current]!
 	}
 	bounds := rows.draw_bounds
+	if rows.resolve == .shadow {
+		// The shadow merge draws an antialiased quad. Recover the two
+		// device-space edge gradients from its inverse transform.
+		w_scale := f32(stage.ink_width) / (f32(stage.ink_width) * current)
+		h_scale := f32(stage.ink_height) / (f32(stage.ink_height) * current)
+		inv_det := f32(1) / (w_scale * h_scale)
+		edge = [bounds[0], bounds[1] - rows.output_y,
+			blur_edge_coverage(x + pad, current, cx, bounds[0], bounds[2], h_scale * inv_det),
+			blur_edge_coverage(y + pad, current, cy, bounds[1], bounds[3], w_scale * inv_det)]!
+	}
 	sx, tx := blur_resolve_axis(x + pad, current, cx, bounds[0], bounds[2], rows.resolve)
 	sy, ty := blur_resolve_axis(y + pad, current, cy, bounds[1], bounds[3], rows.resolve)
 	return [sx, sy, tx, ty + f32(rows.output_y) * sy]!
+}
+
+// The first pixel center is half a pixel from a clipped edge. Keep
+// the projected distance separate from the rasterized span: even a
+// one-ulp loss of coverage changes exact ties when blending to bytes.
+fn blur_edge_coverage(half f32, scale f32, center f32, low i32, high i32, gradient f32) i32 {
+	left := (f32(low) - center) * scale
+	if high <= low || left <= -half || left >= half { return 0 }
+	right := math.min(half, (f32(high) - center) * scale)
+	span := math.min(f32(high) - center, half / scale) - (f32(low) - center)
+	distance := ((half + right) - (half + left)) * (f32(1) / gradient)
+	if distance >= span || span <= 0 { return 0 }
+	return i32(math.f32_bits(distance / span))
 }
 
 // A document draw takes a whole-texel subset of the reduced texture.

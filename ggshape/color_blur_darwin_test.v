@@ -90,6 +90,34 @@ fn test_wide_blur_resolves_each_padded_axis_on_the_device_subpixel_grid() {
 	}
 }
 
+fn test_wide_shadow_resolve_preserves_coverage_on_the_clipped_row() {
+	// Chromium 157, a 400x39 #4385ff rectangle over black with a
+	// transparent drop-shadow. Only the first row touches the clip.
+	mut dst := []u8{len: 800 * 2 * 4}
+	bg := []u8{len: dst.len}
+	for i, sigma in [f32(50.125), 44.125, 32] {
+		mut src := []u8{len: 800 * 256 * 4}
+		top := [53, 1, 53][i]
+		for y in top .. top + 39 {
+			for x in 200 .. 600 {
+				for c, value in [u8(67), 133, 255, 255] {
+					src[(y * 800 + x) * 4 + c] = value
+				}
+			}
+		}
+		assert document_color_blur(src.data, 800, 256, 3200, dst.data, sigma, 200, i32(top), 400, 39,
+			resolve: .shadow
+			draw_bounds: [i32(0), 0, 800, 256]!
+			output_height: 2
+			backdrop: bg.data
+			backdrop_pitch: 3200
+		) == 1
+		channel := [0, 2, 2][i]
+		assert dst[400 * 4 + channel] == [7, 76, 14][i], 'sigma=${sigma}'
+		assert dst[(800 + 400) * 4 + channel] == [8, 77, 14][i], 'sigma=${sigma}'
+	}
+}
+
 fn test_first_resize_preserves_fractional_edges_independent_of_layer_padding() {
 	// Chromium 157, a 52px square of #4385bd over black. Sampling the
 	// padded layer directly rounds blue to 165 and green to 48.

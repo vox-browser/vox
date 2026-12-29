@@ -74,7 +74,13 @@ static bool vox_shadow_make_pipeline(VoxFilterPipeline pipeline) {
           @"constant BlurInfo& info [[buffer(2)]],constant int& count [[buffer(3)]],"
           @"constant float* matrices [[buffer(4)]]) {"
           @"float4 c=filter_value(src,p.xy*m.xy+m.zw,weights,info);"
-          @"return filter_colors(c,matrices,count);}"
+          @"c=filter_colors(c,matrices,count);"
+          // A final resample can carry the clipped quad's first pixel
+          // and its coverage instead of kernel subset bounds.
+          @"if(info.count==0 && any(info.hi!=0)){"
+          @"float2 edge=as_type<float2>(info.hi);"
+          @"float2 a=select(float2(1),edge,(int2(p.xy)==info.lo)&(info.hi!=0));"
+          @"c*=min(a.x,a.y);}return c;}"
         : @"kernel void filter(texture2d<float,access::sample> src [[texture(0)]],"
           @"texture2d<float,access::write> dst [[texture(1)]],"
           @"constant float4& m [[buffer(0)]],constant float2* weights [[buffer(1)]],"
