@@ -120,3 +120,25 @@ fn test_saved_ancestor_hash_buffers_outlive_the_query_scratch_scope() {
 	computer.pop_ancestor(element)
 	assert computer.ancestor_filter_.buckets.all(it == 0)
 }
+
+fn test_ancestor_visit_requires_room_for_all_tokens_and_avoids_cache_allocations() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	classes := 'a '.repeat(31) + 'a'
+	element := ancestor_visit_element(mut document, 'g', classes)
+	mut filter := CountingBloomFilter.new()
+	filter.ancestor_visits = []AncestorFilterVisit{cap: 1}
+	// Tag, ID, three attributes and 32 one-byte tokens.
+	filter.ancestor_hashes = []u32{cap: 37}
+	assert filter.visit_fits(element, classes.len)
+	assert !filter.visit_fits(element, ancestor_hash_cache_min_class_bytes)
+	filter.ancestor_hashes << 1
+	assert !filter.visit_fits(element, classes.len)
+	filter.ancestor_hashes.clear()
+	backing := filter.ancestor_hashes.data
+	filter.record_visit(element, classes)
+	assert filter.ancestor_hashes.len == 37
+	assert filter.ancestor_hashes.data == backing
+	assert !filter.visit_fits(element, 0)
+	assert filter.ancestor_hash_cache_ == unsafe { nil }
+}
