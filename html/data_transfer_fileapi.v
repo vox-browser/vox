@@ -37,7 +37,7 @@ fn data_transfer_live_file_contents(target voidptr) []&fileapi.File {
 		}
 		key := voidptr(transfer.item_list[index])
 		if cached := transfer.live_files_[key] {
-			if cached.data.data == data.data
+			if cached.data.last_modified_ == data.last_modified_ && cached.data.data == data.data
 				&& cached.data.type_utf16().code_units() == data.type_utf16().code_units()
 				&& cached.data.file_name_utf16().code_units() == data.file_name_utf16().code_units() {
 				files << cached.file
@@ -63,9 +63,8 @@ fn drag_data_store_file(item DragDataStoreItem) &fileapi.File {
 	// File.h's String overload decodes the to_utf8() result with from_utf8;
 	// neither boundary replaces lone UTF16 surrogates or embedded null.
 	file_name := item.file_name_utf16().str()
-	// Source FIXME: Fill in other fields (e.g. last_modified). An explicitly
-	// present default FilePropertyBag supplies the current clock, not zero.
 	options := fileapi.FilePropertyBag{
+		last_modified: item.last_modified_
 		BlobPropertyBag: fileapi.BlobPropertyBag{
 			type_: item.type_utf16().str()
 		}
@@ -113,5 +112,9 @@ pub fn (mut list DataTransferItemList) add_file_record(file &fileapi.File) ?&Dat
 	}
 	mut transfer := unsafe { &DataTransfer(list.data_transfer) }
 	type_ := file.type_utf16().to_ascii_lowercase()
-	return transfer.add_item(DragDataStoreItem.file_utf16(type_, file.raw_bytes(), file.name_utf16()))
+	item := DragDataStoreItem.file_utf16(type_, file.raw_bytes(), file.name_utf16())
+	return transfer.add_item(DragDataStoreItem{
+		...item
+		last_modified_: file.last_modified()
+	})
 }

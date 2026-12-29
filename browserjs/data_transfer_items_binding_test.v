@@ -186,9 +186,13 @@ fn test_native_data_transfer_items_native_brands_unsigned_remove_errors_and_clea
 		libjs.utf16_string('text')))
 	store.add_item(html.DragDataStoreItem.file_utf16(libjs.utf16_string('image/png'),
 		[u8(1)], libjs.utf16_string('survives.png')))
-	transfer := html.DataTransfer.create(store)
+	mut transfer := html.DataTransfer.create(store)
 	items_native_export(mut runtime, '__itemsModeTransfer', runtime.javascript_data_transfer(transfer)!)!
-	assert runtime.evaluate_host('globalThis.itemsModeList=__itemsModeTransfer().items;globalThis.itemsModeText=itemsModeList[0];globalThis.itemsModeFile=itemsModeList[1];itemsModeList.clear({toString(){throw 0}})===undefined&&itemsModeList.length===1&&itemsModeList[0]===itemsModeFile&&itemsModeText.kind===""&&itemsModeText.type===""&&__itemsModeTransfer().types.join(",")==="Files"')! == 'true'
+	assert runtime.evaluate_host('globalThis.itemsModeList=__itemsModeTransfer().items;globalThis.itemsModeText=itemsModeList[0];globalThis.itemsModeFile=itemsModeList[1];itemsModeList.clear({toString(){throw 0}})===undefined&&itemsModeList.length===0&&itemsModeFile.kind===""&&itemsModeText.kind===""&&itemsModeText.type===""&&__itemsModeTransfer().types.length===0')! == 'true'
+	// clear() removes files too. Repopulate before checking read-only modes.
+	transfer.add_item(html.DragDataStoreItem.file_utf16(libjs.utf16_string('image/png'),
+		[u8(1)], libjs.utf16_string('protected.png')))
+	assert runtime.evaluate_host('itemsModeFile=itemsModeList[0];itemsModeFile.kind')! == 'file'
 	for mode in [html.DragDataStoreMode.protected, .read_only] {
 		store.set_mode(mode)
 		assert runtime.evaluate_host(r'(()=>{
@@ -215,6 +219,7 @@ fn test_native_data_transfer_items_file_gate_real_payload_retained_factories_and
 	mut store := html.DragDataStore.create()
 	store.set_mode(.protected)
 	name := libjs.utf16_string_from_code_units([u16(`n`), 0xd800, 0, 0xdc00])
+	before := time.now().unix_milli()
 	store.add_item(html.DragDataStoreItem.file_utf16(libjs.utf16_string('TEXT/PLAIN'),
 		[u8(0), 128, 255], name))
 	mut transfer := html.DataTransfer.create(store)
@@ -229,7 +234,6 @@ fn test_native_data_transfer_items_file_gate_real_payload_retained_factories_and
 	store.set_mode(.read_write)
 	assert runtime.evaluate_host('(()=>{try{__itemsFileItem().getAsFile();return false}catch(error){return error.message==="File binding is unavailable"}})()')! == 'true'
 	_ = items_native_install_files(mut runtime, document)!
-	before := time.now().unix_milli()
 	assert runtime.evaluate_host(r'(()=>{
  const item=__itemsFileItem(),first=item.getAsFile(),second=item.getAsFile(),third=__itemsFileTransfer().files[0];globalThis.itemsFileFirst=first;globalThis.itemsFileSecond=second;globalThis.itemsFileBytesDone=false;globalThis.itemsFilePromise=first.bytes();itemsFilePromise.then(bytes=>itemsFileBytesDone=bytes instanceof Uint8Array&&bytes.length===3&&bytes[0]===0&&bytes[1]===128&&bytes[2]===255);
  return first!==second&&first!==third&&second!==third&&first instanceof File&&first instanceof Blob&&first.name==="n\ud800\u0000\udc00"&&first.type==="text/plain"&&first.size===3&&itemsFilePromise instanceof Promise&&!itemsFileBytesDone;

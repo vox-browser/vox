@@ -91,6 +91,7 @@ fn test_native_data_transfer_files_stable_actual_file_owners_utf16_payload_and_r
 	store.add_item(html.DragDataStoreItem.text_utf16(libjs.utf16_string('text/plain'),
 		libjs.utf16_string('not a file')))
 	name := libjs.utf16_string_from_code_units([u16(`n`), 0xd800, 0, 0xdc00, 0xd83d, 0xde00])
+	before := time.now().unix_milli()
 	store.add_item(html.DragDataStoreItem.file_utf16(libjs.utf16_string('TEXT/PLAIN'),
 		[u8(0), 128, 255], name))
 	store.add_item(html.DragDataStoreItem.file_utf16(libjs.utf16_string_from_code_units([
@@ -99,7 +100,6 @@ fn test_native_data_transfer_files_stable_actual_file_owners_utf16_payload_and_r
 	transfer := html.DataTransfer.create(store)
 	wrapper := runtime.javascript_data_transfer(transfer)!
 	files_native_export(mut runtime, '__filesPayloadTransfer', wrapper)!
-	before := time.now().unix_milli()
 	assert runtime.evaluate_host(r'(()=>{
  const check=(condition,label)=>{if(!condition)throw new Error(label)},t=__filesPayloadTransfer(),first=t.files,second=t.files,one=first[0],two=first[1];
  check(first===second&&first.length===2&&second.length===2&&first.item(0)===one&&first.item(1)===two&&first[2]===undefined&&first.item(2)===null&&one===second[0]&&two===second[1]&&one instanceof File&&one instanceof Blob&&Object.getPrototypeOf(one)===File.prototype&&Object.getPrototypeOf(File.prototype)===Blob.prototype,"stable native list/file owners and inherited Blob");
@@ -253,15 +253,16 @@ fn test_native_data_transfer_files_retained_factories_foreign_registry_and_close
 	foreign_file := foreign.evaluate_host_value('__filesForeignList()[0]')!
 	assert voidptr(foreign.native_data_transfer(foreign_transfer)!) == voidptr(transfer)
 	assert foreign.native_file(foreign_file)!.raw_bytes() == one.raw_bytes()
-	// Opaque foreign JSC values enter only native registry lookup, never a C call.
+	// Transfer, list and File registries are local to their runtime.
 	if _ := runtime.native_data_transfer(foreign_transfer) { assert false }
 	if _ := foreign.native_data_transfer(wrapper) { assert false }
 	if _ := runtime.native_file_list(foreign_list) { assert false }
 	if _ := foreign.native_file_list(first_value) { assert false }
 	if _ := runtime.native_file(foreign_file) { assert false }
 	if _ := foreign.native_file(one_value) { assert false }
-	if _ := runtime.native_blob(foreign_file) { assert false }
-	if _ := foreign.native_blob(one_value) { assert false }
+	// Borrowed Blob methods find the receiver in the shared context group.
+	assert voidptr(runtime.native_blob(foreign_file)!) == voidptr(foreign.native_blob(foreign_file)!)
+	assert voidptr(foreign.native_blob(one_value)!) == voidptr(&one.Blob)
 	assert foreign.evaluate_host('__filesForeignList().length===1&&__filesForeignList()[0].name==="owner.txt"&&__filesForeignTransfer().files===__filesForeignList()')! == 'true'
 	files_native_assert_vm(runtime)
 	files_native_assert_vm(foreign)

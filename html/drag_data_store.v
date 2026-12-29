@@ -6,6 +6,7 @@
 module html
 
 import libjs
+import time
 
 pub enum DragDataStoreItemKind {
 	text
@@ -18,6 +19,7 @@ pub struct DragDataStoreItem {
 	type_utf16_      ?libjs.Utf16String
 	text_data_utf16_ ?libjs.Utf16String
 	file_name_utf16_ ?libjs.Utf16String
+	last_modified_   ?i64
 pub:
 	kind        DragDataStoreItemKind = .text
 	type_string string
@@ -115,6 +117,15 @@ pub fn (mut store DragDataStore) set_allowed_effects_state(value string) {
 }
 
 pub fn (mut store DragDataStore) add_item(item DragDataStoreItem) {
+	// Native drags may lack a timestamp. Sample it once on insertion so all
+	// File snapshots of this item have the same lastModified.
+	if item.kind == .file && item.last_modified_ == none {
+		store.item_list << DragDataStoreItem{
+			...item
+			last_modified_: time.now().unix_milli()
+		}
+		return
+	}
 	store.item_list << item
 }
 

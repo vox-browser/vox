@@ -107,7 +107,7 @@ fn test_source_actual_drag_add_file_uses_native_brand_slots_before_mode_and_igno
 	assert output != input
 	assert voidptr(runtime.native_file(output)!) != voidptr(actual_file)
 	assert runtime.native_file(output)!.name_utf16().code_units() == [u16(0xdfff), 0]
-	assert runtime.native_file(output)!.last_modified() != -7
+	assert runtime.native_file(output)!.last_modified() == -7
 	store := transfer.drag_data(0)
 	assert store.data == 'original'.bytes()
 	mut protected_store := html.DragDataStore.create()

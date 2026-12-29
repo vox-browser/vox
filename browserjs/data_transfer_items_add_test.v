@@ -4,7 +4,6 @@ import dom
 import fileapi
 import html
 import libjs
-import time
 
 fn items_add_native_fixture(url string) (&Runtime, &dom.Document) {
 	document := html.parse_document_with_url('<!doctype html><body>Native transfer add</body>',
@@ -140,14 +139,12 @@ fn test_native_data_transfer_items_add_real_file_snapshot_fresh_producers_and_ow
 	input := runtime.javascript_file(input_file)!
 	items_add_native_export(mut runtime, '__itemsAddFileInput', input)!
 	items_add_native_export(mut runtime, '__itemsAddFileTransfer', runtime.javascript_data_transfer(transfer)!)!
-	before := time.now().unix_milli()
 	assert runtime.evaluate_host(r'(()=>{
  const check=(condition,label)=>{if(!condition)throw new Error(label)},t=__itemsAddFileTransfer(),list=t.items,input=__itemsAddFileInput(),p=DataTransferItemList.prototype,add=p.add,NativeFile=File,NativeBlob=Blob,NativeFileList=FileList,NativeItem=DataTransferItem,marker={};let reads=0;
  for(const name of ["name","type","lastModified","size","constructor","valueOf","toString"])Object.defineProperty(input,name,{get(){reads++;throw marker},configurable:true});Object.defineProperty(input,Symbol.toPrimitive,{get(){reads++;throw marker},configurable:true});Object.setPrototypeOf(input,null);globalThis.File=function AuthorFile(){throw marker};globalThis.Blob=function AuthorBlob(){throw marker};globalThis.FileList=function AuthorFileList(){throw marker};globalThis.DataTransferItem=function AuthorItem(){throw marker};globalThis.DataTransferItemList=function AuthorList(){throw marker};
  const first=add.call(list,input),second=add.call(list,input);check(reads===0&&first!==second&&first===list[0]&&second===list[1]&&first instanceof NativeItem&&first.kind==="file"&&first.type==="text/plain"&&t.types.join(",")==="Files","native File slots and duplicate File kinds ignore all author state");const text=add.call(list,"separate text","TEXT/PLAIN");check(text.kind==="string"&&text.type==="text/plain"&&list.length===3&&t.types.join(",")==="text/plain,Files","File MIME does not block a text item of the same type");
- const one=first.getAsFile(),two=first.getAsFile(),files=t.files,other=t.files;check(one!==input&&one!==two&&one!==files[0]&&files===other&&files[0]===other[0]&&one instanceof NativeFile&&one instanceof NativeBlob&&files instanceof NativeFileList&&files.length===2&&one.name==="n\ud800\u0000\udc00"&&one.type==="text/plain"&&one.size===3&&one.lastModified!==-7&&reads===0,"native File producers and live SameObject FileList ignore author factories");globalThis.itemsAddFileItem=first;globalThis.itemsAddFileOutput=one;globalThis.itemsAddFileOther=two;globalThis.itemsAddFileList=files;globalThis.itemsAddFileDone=false;globalThis.itemsAddFilePromise=one.bytes();itemsAddFilePromise.then(bytes=>itemsAddFileDone=bytes instanceof Uint8Array&&bytes.length===3&&bytes[0]===0&&bytes[1]===128&&bytes[2]===255);return itemsAddFilePromise instanceof Promise&&!itemsAddFileDone;
+ const one=first.getAsFile(),two=first.getAsFile(),files=t.files,other=t.files;check(one!==input&&one!==two&&one!==files[0]&&files===other&&files[0]===other[0]&&one instanceof NativeFile&&one instanceof NativeBlob&&files instanceof NativeFileList&&files.length===2&&one.name==="n\ud800\u0000\udc00"&&one.type==="text/plain"&&one.size===3&&one.lastModified===-7&&two.lastModified===-7&&files[0].lastModified===-7&&reads===0,"native File producers and live SameObject FileList ignore author factories");globalThis.itemsAddFileItem=first;globalThis.itemsAddFileOutput=one;globalThis.itemsAddFileOther=two;globalThis.itemsAddFileList=files;globalThis.itemsAddFileDone=false;globalThis.itemsAddFilePromise=one.bytes();itemsAddFilePromise.then(bytes=>itemsAddFileDone=bytes instanceof Uint8Array&&bytes.length===3&&bytes[0]===0&&bytes[1]===128&&bytes[2]===255);return itemsAddFilePromise instanceof Promise&&!itemsAddFileDone;
 })()')! == 'true'
-	after := time.now().unix_milli()
 	assert transfer.length() == 3
 	assert transfer.drag_data(0).data == [u8(0), 128, 255]
 	assert transfer.drag_data(0).file_name_utf16().code_units() == name.code_units()
@@ -157,7 +154,7 @@ fn test_native_data_transfer_items_add_real_file_snapshot_fresh_producers_and_ow
 	first_file := runtime.native_file(runtime.evaluate_host_value('itemsAddFileOutput')!)!
 	second_file := runtime.native_file(runtime.evaluate_host_value('itemsAddFileOther')!)!
 	assert voidptr(first_file) != voidptr(input_file) && voidptr(second_file) != voidptr(first_file)
-	assert first_file.last_modified() >= before && first_file.last_modified() <= after
+	assert first_file.last_modified() == -7
 	assert first_file.raw_bytes() == [u8(0), 128, 255]
 	assert first_file.name_utf16().code_units() == name.code_units()
 	input_file.deserialization_steps_utf16(libjs.utf16_string('image/png'), [u8(9)],

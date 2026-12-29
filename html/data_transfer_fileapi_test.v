@@ -8,6 +8,7 @@ fn test_data_transfer_actual_files_are_fresh_ordered_owners_with_source_name_typ
 	mut store := DragDataStore.create()
 	store.mode = .read_write
 	store.add_item(DragDataStoreItem.text_utf16(libjs.utf16_string('text/plain'), libjs.utf16_string('text')))
+	before := time.now().unix_milli()
 	name := libjs.utf16_string_from_code_units([u16(`n`), 0xd800, 0, 0xdc00, 0xd83d, 0xde00, u16(`x`)])
 	store.add_item(DragDataStoreItem.file_utf16(libjs.utf16_string('TEXT/PLAIN'), [
 		u8(0),
@@ -19,11 +20,10 @@ fn test_data_transfer_actual_files_are_fresh_ordered_owners_with_source_name_typ
 		0xd800,
 	]),
 		'second'.bytes(), libjs.utf16_string('second.bin')))
+	after := time.now().unix_milli()
 	transfer := DataTransfer.create(store)
-	before := time.now().unix_milli()
 	first := transfer.file_list()
 	second := transfer.file_list()
-	after := time.now().unix_milli()
 	assert voidptr(first) != voidptr(second)
 	assert first.length() == 2
 	one := first.item(0)?
@@ -35,6 +35,7 @@ fn test_data_transfer_actual_files_are_fresh_ordered_owners_with_source_name_typ
 	assert two.name() == 'second.bin'
 	assert two.raw_bytes() == 'second'.bytes()
 	assert two.type_() == ''
+	assert one.last_modified() == second.item(0)?.last_modified()
 	assert one.last_modified() >= before && one.last_modified() <= after
 	assert two.last_modified() >= before && two.last_modified() <= after
 	mut file_bytes := one.raw_bytes()
@@ -61,7 +62,11 @@ fn test_data_transfer_actual_file_getters_preserve_protected_disabled_and_remove
 	two := file.get_as_file_record()?
 	assert voidptr(one) != voidptr(two)
 	assert one.raw_bytes() == [u8(1)]
-	assert one.last_modified() != -7
+	assert one.last_modified() == -7
+	assert two.last_modified() == -7
+	assert transfer.file_list().item(0)?.last_modified() == -7
+	live := transfer.live_file_list()
+	assert live.item(0)?.last_modified() == -7
 	mut store := transfer.associated_store?
 	store.mode = .read_only
 	assert file.get_as_file_record() != none
@@ -99,6 +104,7 @@ fn test_data_transfer_actual_file_add_copies_raw_owner_slots_and_preserves_exist
 	assert transfer.file_list().item(0)?.name_utf16().code_units() == name.code_units()
 	actual := item.get_as_file_record()?
 	assert voidptr(actual) != voidptr(input)
+	assert actual.last_modified() == -4096
 	assert actual.raw_bytes() == 'original'.bytes()
 	assert actual.type_() == ''
 	assert actual.name_utf16().code_units() == name.code_units()
