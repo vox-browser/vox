@@ -124,7 +124,7 @@ fn test_becoming_audible_pauses_both_owners_before_volume_update_and_defers_orde
 	}
 }
 
-fn test_blocked_change_on_a_paused_empty_owner_disables_autoplay_without_selecting_a_resource() {
+fn test_blocked_change_on_a_paused_empty_owner_preserves_autoplay_without_selecting_a_resource() {
 	mut policy := AutoplaySettings.the()
 	old_policy := policy.policy_
 	old_allowlist := policy.allowlist_.clone()
@@ -134,12 +134,15 @@ fn test_blocked_change_on_a_paused_empty_owner_disables_autoplay_without_selecti
 		mut media, state := volume_policy_owner(kind, 'https://paused-volume.example.test/')!
 		assert media.can_autoplay_ && media.network_state() == .empty
 		media.set_muted(true)
-		assert !media.can_autoplay_ && media.paused() && media.network_state() == .empty
+		assert media.can_autoplay_ && media.paused() && media.network_state() == .empty
 		assert state.fetches == 0 && media.queued_media_task_ids_.len == 1
+		media.set_muted(false)
+		media.set_muted(true)
 		media.set_volume(0)!
-		assert state.fetches == 0 && media.queued_media_task_ids_.len == 2
+		assert media.can_autoplay_ && media.paused()
+		assert state.fetches == 0 && media.queued_media_task_ids_.len == 4
 		volume_policy_drain(media)
-		assert media.event_count('volumechange') == 2
+		assert media.event_count('volumechange') == 4
 		assert media.event_count('timeupdate') == 0 && media.event_count('pause') == 0
 	}
 }
@@ -233,4 +236,24 @@ fn test_adopted_volume_change_uses_the_new_document_and_not_the_old_sticky_windo
 	task.execute()
 	volume_policy_drain(media)
 	assert promise.state() == .rejected && media.event_count('pause') == 1
+}
+
+fn test_muting_again_before_loading_allows_automatic_playback() {
+	mut policy := AutoplaySettings.the()
+	old_policy := policy.policy_
+	old_allowlist := policy.allowlist_.clone()
+	defer { policy.policy_ = old_policy; policy.allowlist_ = old_allowlist }
+	policy.set_policy(.block_audio, [])
+	mut media, state := volume_policy_owner('video', 'https://paused-video.example.test/')!
+	media.set_autoplay(true)
+	media.set_muted(true)
+	media.set_muted(false)
+	assert !media.is_allowed_to_play()
+	media.set_muted(true)
+	assert media.is_allowed_to_play() && media.is_eligible_for_autoplay()
+	media.select_resource()!
+	media.set_ready_state(.have_enough_data)
+	volume_policy_drain(media)
+	assert state.fetches == 1 && !media.paused()
+	assert media.event_count('play') == 1 && media.event_count('pause') == 0
 }
