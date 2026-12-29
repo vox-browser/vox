@@ -895,6 +895,10 @@ fn (mut bfc BlockFormattingContext) layout_block_level_box(mut state LayoutState
 	} else {
 		definite_content_height or { content_height_from_children }
 	}
+	if height < content_height_from_children && box_as_node.display().is_grid_inside()
+		&& grid_has_automatic_ratio_minimum(box_as_node) {
+		height = content_height_from_children
+	}
 	// NB: A calc-size() with an auto basis resolves against the block size
 	//     auto gives the box.
 	if definite_content_height == none {

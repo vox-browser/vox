@@ -178,6 +178,18 @@ fn set_grid_abspos_containing_rect(mut state LayoutState, container &Node, child
 	})
 }
 
+// An aspect ratio supplies a preferred height. The automatic minimum of
+// a non-scrolling grid still allows its rows to grow beyond that height.
+fn grid_has_automatic_ratio_minimum(container &Node) bool {
+	box := container.as_box() or { return false }
+	if !box.has_preferred_aspect_ratio() || container.is_replaced_box()
+		|| container.is_scroll_container() || container.has_size_containment_in_axis(false) {
+		return false
+	}
+	computed := container.computed_values()
+	return property_is_auto(computed, .height) && property_is_auto(computed, .min_height)
+}
+
 struct GridAbsolutePositionContext {
  columns []GridTrack
  rows []GridTrack
@@ -3610,13 +3622,26 @@ fn run_uncached_grid_formatting_context_internal(mut state LayoutState, containe
 	align_grid_baseline_subjects(mut state,container,column_sizing_placements,row_sizing_placements,container_width,grid_alignment_height or { automatic_height },columns,rows,effective_column_gap,effective_row_gap,column_leading_space,row_leading_space)
 	publish_grid_content_baselines(mut state,container,mut container_state,placements)
 
+	// Auto edges of an absolute grid area use the final padding box, even
+	// when the tracks were initially aligned against a shorter ratio height.
+	mut absolute_height := grid_alignment_height or { automatic_height }
+	if automatic_height.raw_value() > absolute_height.raw_value()
+		&& !container.is_flex_item() && !container.is_grid_item()
+		&& grid_has_automatic_ratio_minimum(container) {
+		mut basis := ?f64(none)
+		if parent := container_state.containing_block_used_values() {
+			if parent.has_definite_height() { basis = parent.content_height().to_double() }
+		}
+		absolute_height = clamp_content_height_for_node(mut state, container_styled,
+			container_state, automatic_height, basis)
+	}
  // Every abspos descendant whose containing block is this grid resolves
  // its own grid-placement properties, including through static wrappers.
  set_grid_abspos_descendant_rects(mut state,container,container,&GridAbsolutePositionContext{
   columns:columns,rows:rows,column_lines:column_lines,row_lines:row_lines,
   subgridded_columns:subgridded_columns,subgridded_rows:subgridded_rows,
   implicit_columns:placement_result.implicit_columns_before,implicit_rows:placement_result.implicit_rows_before,
-  width:container_width,height:grid_alignment_height or { automatic_height },
+  width:container_width,height:absolute_height,
   padding_left:container_state.padding_left,padding_right:container_state.padding_right,padding_top:container_state.padding_top,padding_bottom:container_state.padding_bottom,
   column_gap:effective_column_gap,row_gap:effective_row_gap,column_leading:column_leading_space,row_leading:row_leading_space
  })
