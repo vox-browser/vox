@@ -12830,6 +12830,10 @@ fn (mut parser Parser) parse_easing_value(mut tokens ComponentValueStream) ?Styl
 
 	if equals_ignoring_ascii_case(name, 'linear') {
 		// linear() = linear( [ <number> && <percentage>{0,2} ]# )
+		// Count arguments before expanding a pair of positions into two stops.
+		if comma_separated_arguments.len < 2 {
+			return none
+		}
 		mut stops := []EasingLinearStop{}
 		for argument in comma_separated_arguments {
 			mut argument_tokens := ComponentValueStream.new(argument)
@@ -12874,10 +12878,6 @@ fn (mut parser Parser) parse_easing_value(mut tokens ComponentValueStream) ?Styl
 					input: resolved_second_input
 				}
 			}
-		}
-
-		if stops.len == 0 {
-			return none
 		}
 
 		tokens = transaction
