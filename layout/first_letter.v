@@ -63,16 +63,18 @@ fn first_letter_end(text string, preserves_segment_breaks bool) ?int {
 			continue
 		}
 		mut letter_end := first_letter_next_boundary(boundaries, cursor, units.len)
-		for letter_end < units.len {
-			code_point := first_letter_code_point(units, letter_end)
+		// Only include intervening spaces when punctuation follows them.
+		cursor = letter_end
+		for cursor < units.len {
+			code_point := first_letter_code_point(units, cursor)
 			facts := platform.code_point_category_facts(code_point)
 			intervening_space := code_point !in [u32(0x20), 0xa0, 0x3000]
 				&& facts.is_space_separator
 			trailing_punctuation := facts.is_punctuation && !facts.is_open_punctuation
 				&& !facts.is_dash_punctuation
-			if !intervening_space && !trailing_punctuation { break
-			 }
-			letter_end = first_letter_next_boundary(boundaries, letter_end, units.len)
+			if !intervening_space && !trailing_punctuation { break }
+			cursor = first_letter_next_boundary(boundaries, cursor, units.len)
+			if trailing_punctuation { letter_end = cursor }
 		}
 		return letter_end
 	}

@@ -17,6 +17,9 @@ fn first_letter_wrappers(root &Node) []&Node {
 
 fn test_first_letter_pattern_preserves_unicode_graphemes_and_punctuation_rules() {
 	assert (first_letter_end('“  À,”word', false) or { panic('missing letter') }) == 6
+	assert (first_letter_end('A\u2003b', false) or { panic('missing letter') }) == 1
+	assert (first_letter_end('(T)\u2003est', false) or { panic('missing letter') }) == 3
+	assert (first_letter_end('A\u2003!\u2003b', false) or { panic('missing letter') }) == 3
 	assert (first_letter_end('A-b', false) or { panic('missing letter') }) == 1
 	assert (first_letter_end('A(b', false) or { panic('missing letter') }) == 1
 	assert (first_letter_end('?!', false) or { panic('missing punctuation') }) == 2
