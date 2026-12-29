@@ -24,24 +24,31 @@ const separate_overflow_groups = os.getenv('VOX_SEPARATE_OVERFLOW_GROUPS') == '1
 const hash_overflow_boxes = os.getenv('VOX_HASH_OVERFLOW_BOXES') == '1'
 const overflow_index_diagnostics = os.getenv('VOX_OVERFLOW_INDEX_DIAGNOSTICS') == '1'
 
-// Document passes have compact layout ordinals. Record each box once in
+// Borrowed for one synchronous measurement. LayoutState updates an
+// existing UsedValues record in place as descendants are measured.
+struct OverflowVisit {
+	node &Node
+	used &UsedValues
+mut:
+	parent_key u32
+}
+
+// Document passes have compact layout ordinals. Record eligible boxes in
 // preorder, including the root and boxes excluded from overflow propagation.
 // Subtree passes and outlying ordinals keep the sparse map.
 struct ContainedLayoutBoxes {
 mut:
 	packed bool
-	preorder []&Node
-	parent_keys []u32
+	preorder []OverflowVisit
 	flat []&Node
 	slots  []u32
 	groups [][]&Node
 	sparse map[u32][]&Node
 }
 
-fn (mut boxes ContainedLayoutBoxes) visit(node &Node) {
-	boxes.preorder << node
+fn (mut boxes ContainedLayoutBoxes) visit(node &Node, used &UsedValues) {
 	// An out-of-range key means this box has no dense parent group.
-	boxes.parent_keys << u32(boxes.slots.len)
+	boxes.preorder << OverflowVisit{node, used, u32(boxes.slots.len)}
 }
 
 // Turn child counts into exclusive ends. Filling backwards leaves each
@@ -55,10 +62,10 @@ fn (mut boxes ContainedLayoutBoxes) pack() {
 	}
 	boxes.flat = []&Node{len: int(total), init: unsafe { nil }}
 	for i := boxes.preorder.len - 1; i >= 0; i-- {
-		key := boxes.parent_keys[i]
+		key := boxes.preorder[i].parent_key
 		if key >= boxes.slots.len { continue }
 		boxes.slots[key]--
-		boxes.flat[boxes.slots[key]] = boxes.preorder[i]
+		boxes.flat[boxes.slots[key]] = boxes.preorder[i].node
 	}
 }
 
@@ -70,7 +77,7 @@ fn (mut boxes ContainedLayoutBoxes) add(key u32, node &Node) {
 		return
 	}
 	if boxes.packed {
-		boxes.parent_keys[boxes.parent_keys.len - 1] = key
+		boxes.preorder[boxes.preorder.len - 1].parent_key = key
 		boxes.slots[key]++
 		return
 	}
@@ -112,8 +119,7 @@ fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 		if !separate_overflow_groups {
 			reserve := if capacity > 4096 { 4096 } else { capacity }
 			contained_boxes.packed = true
-			contained_boxes.preorder = []&Node{cap: reserve}
-			contained_boxes.parent_keys = []u32{cap: reserve}
+			contained_boxes.preorder = []OverflowVisit{cap: reserve}
 		}
 	}
 	collect_contained_layout_boxes(root, state, mut contained_boxes)
@@ -122,8 +128,9 @@ fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 		if overflow_index_diagnostics {
 			eprintln('Vox packed overflow boxes=${contained_boxes.preorder.len} children=${contained_boxes.flat.len} sparse=${contained_boxes.sparse.len}')
 		}
-		for box in contained_boxes.preorder {
-			measure_scrollable_overflow(mut state, box, contained_boxes, unsafe { nil })
+		for visit in contained_boxes.preorder {
+			if visit.used.scrollable_overflow_rect_ != none { continue }
+			measure_scrollable_overflow(mut state, visit.node, contained_boxes, unsafe { nil })
 		}
 		return
 	}
@@ -135,10 +142,10 @@ fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 
 fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes ContainedLayoutBoxes) {
 	if node.is_box() {
-		if boxes.packed { boxes.visit(node) }
 		if styled := node.as_node_with_style() {
 			if used := state.try_get(styled) {
 				if !used.svg_rendering_disabled() {
+					if boxes.packed { boxes.visit(node, used) }
 					if containing_block := node.containing_block() {
 						containing_block_node := unsafe { &Node(containing_block) }
 						if containing_block_styled := containing_block_node.as_node_with_style() {
