@@ -294,3 +294,34 @@ fn test_keyed_steps_charge_each_visited_slot_and_keep_the_cursor_on_budget_failu
 	assert vm.instruction_budget == 0
 	assert iterator_step_value(mut vm, mut record)!.done
 }
+
+fn test_iterator_dispatch_keeps_the_captured_method_per_record() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut keys := map_eval(mut vm, 'var m=new Map([[1,2],[3,4]]);m.keys()')!.as_object()
+	mut first := get_iterator_direct(mut vm, keys)!
+	assert !iterator_step(mut vm, mut first)!.done
+	assert (first.captured_step != unsafe { nil }) == (capture_native_step && use_native_iterator_steps())
+	// A second acquisition sees the replacement, while the first record
+	// keeps advancing through the live Map with its original method.
+	replacement := map_eval(mut vm, '(()=>({done:true}))')!
+	keys.define_direct_property(iterator_next_key, replacement, attribute_configurable)
+	mut second := get_iterator_direct(mut vm, keys)!
+	assert iterator_step_value(mut vm, mut second)!.done
+	assert second.captured_step == unsafe { nil }
+	_ = map_eval(mut vm, 'm.delete(3);m.set(5,6)')!
+	assert iterator_step_value(mut vm, mut first)!.value.as_double() == 5
+	assert iterator_step_value(mut vm, mut first)!.done
+}
+
+fn test_captured_iterator_dispatch_observes_host_callable_replacement() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	keys := map_eval(mut vm, 'new Map([[1,2],[3,4]]).keys()')!.as_object()
+	mut record := get_iterator_direct(mut vm, keys)!
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 1
+	mut method := record.next_method.as_object()
+	replacement := map_eval(mut vm, '(()=>({value:42,done:false}))')!.as_object()
+	method.set_callable(replacement.callable() or { panic('missing callable') })
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 42
+}
