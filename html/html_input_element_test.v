@@ -126,6 +126,30 @@ fn test_range_ua_event_handlers_guard_geometry_and_ordered_bounds() {
 	assert reversed.event_count('input') == 0
 }
 
+fn test_range_keys_commit_each_changed_step_once() {
+	element := input_test_elements('<input type="range" value="10" min="0" max="10">')[0]
+	mut model := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(element) })
+	for key in ['Escape', 'ArrowRight'] {
+		dispatch_input_ua_event(element, unsafe {
+			&dom.Event(dom.KeyboardEvent.create('keydown', dom.KeyboardEventInit{ key: key }))
+		})
+	}
+	assert model.event_count('input') == 0
+	assert model.event_count('change') == 0
+	for index, key in ['ArrowLeft', 'PageDown', 'ArrowRight'] {
+		dispatch_input_ua_event(element, unsafe {
+			&dom.Event(dom.KeyboardEvent.create('keydown', dom.KeyboardEventInit{ key: key }))
+		})
+		assert model.event_count('input') == index + 1
+		assert model.event_count('change') == index + 1
+		assert model.user_validity()
+		assert !model.has_uncommitted_changes()
+	}
+	assert model.value_as_number() == 1
+	model.did_lose_focus()
+	assert model.event_count('change') == 3
+}
+
 fn test_range_and_number_ua_event_handlers_apply_valid_steps() {
 	elements := input_test_elements('<input type="range" min="0" max="20" step="5" value="10"><input type="number" step="any" value="5">')
 	mut range := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(elements[0]) })

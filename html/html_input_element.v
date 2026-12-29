@@ -1091,24 +1091,30 @@ fn (mut model HTMLInputElementModel) handle_number_step_button(down bool) {
 }
 
 fn (mut model HTMLInputElementModel) handle_range_keydown_event(event &dom.Event) {
-	if model.type_state_ != .range || model.allowed_value_step() == none
-		|| event.interface_ != .keyboard_event {
+	if model.type_state_ != .range || event.interface_ != .keyboard_event
+		|| event.default_prevented() || !model.is_mutable() || model.allowed_value_step() == none {
 		return
 	}
-	key := unsafe { &dom.KeyboardEvent(event) }.key()
-	if key in ['ArrowLeft', 'ArrowDown'] {
-		model.step_down(1) or { return }
+	keyboard := unsafe { &dom.KeyboardEvent(event) }
+	if keyboard.alt_key() || keyboard.ctrl_key() || keyboard.meta_key() {
+		return
 	}
-	if key == 'PageDown' {
-		model.step_down(10) or { return }
+	before := model.value()
+	match keyboard.key() {
+		'ArrowLeft', 'ArrowDown' { model.step_down(1) or { return } }
+		'PageDown' { model.step_down(10) or { return } }
+		'ArrowRight', 'ArrowUp' { model.step_up(1) or { return } }
+		'PageUp' { model.step_up(10) or { return } }
+		else { return }
 	}
-	if key in ['ArrowRight', 'ArrowUp'] {
-		model.step_up(1) or { return }
-	}
-	if key == 'PageUp' {
-		model.step_up(10) or { return }
+	if model.value() == before {
+		return
 	}
 	model.user_interaction_did_change_input_value('', none)
+	// An input listener may have changed the type or committed the edit on blur.
+	if model.type_state_ == .range {
+		model.commit_pending_changes()
+	}
 }
 
 fn (mut model HTMLInputElementModel) handle_range_wheel_event(event &dom.Event) {
