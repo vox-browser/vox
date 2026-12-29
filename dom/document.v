@@ -2098,6 +2098,8 @@ pub type DocumentXMLDocumentParseCallback = fn (voidptr, &Document, string) bool
 
 pub type HTMLParserVoidCallback = fn (voidptr)
 
+pub type HTMLParserAbortCallback = fn (voidptr, bool)
+
 pub type HTMLParserFeedCallback = fn (voidptr, string)
 
 pub type HTMLParserRunCallback = fn (voidptr, bool)
@@ -2337,7 +2339,7 @@ pub mut:
 pub struct HTMLParser {
 pub:
 	target                              voidptr = unsafe { nil }
-	abort_callback                      HTMLParserVoidCallback = unsafe { nil }
+	abort_callback                      HTMLParserAbortCallback = unsafe { nil }
 	feed_callback                       HTMLParserFeedCallback = unsafe { nil }
 	run_callback                        HTMLParserRunCallback = unsafe { nil }
 	script_nesting_level_callback       HTMLParserNestingLevelCallback = unsafe { nil }
@@ -4181,8 +4183,12 @@ pub fn (she &SessionHistoryEntry) get_classic_history_api_state() DOMSerializati
 // HTMLParser bridge methods. The callbacks are supplied by html when it
 // installs the document parsing hook.
 pub fn (p &HTMLParser) abort() {
+	p.abort_parser(false)
+}
+
+fn (p &HTMLParser) abort_parser(update_readiness bool) {
 	if p.abort_callback != unsafe { nil } {
-		p.abort_callback(p.target)
+		p.abort_callback(p.target, update_readiness)
 	}
 }
 
@@ -9267,8 +9273,6 @@ pub fn (mut d Document) open_document() !&Document {
 			hook.open_stop_loading(hook.target)
 		}
 	}
-	if d.parser != unsafe { nil } { d.parser.abort() }
-	d.reset_html_parser_stream()
 	// 9. Erase listeners and handlers on the document and its shadow-including descendants.
 	mut document_node := unsafe { &Node(&d) }
 	document_node.visit_shadow_including_inclusive_descendants(fn (node &Node) TraversalDecision {
@@ -9283,7 +9287,10 @@ pub fn (mut d Document) open_document() !&Document {
 			target.erase_all_event_listeners_and_handlers()
 		}
 	}
-	// 11. Replace all with null (clear document).
+	// 11. Abort the active parser without advancing the old stream's readiness.
+	if d.parser != unsafe { nil } { d.parser.abort() }
+	d.reset_html_parser_stream()
+	// 12. Replace all with null (clear document).
 	document_node.replace_all(none)
 
 	// Reset editing state
@@ -9292,7 +9299,7 @@ pub fn (mut d Document) open_document() !&Document {
 	d.command_state_override.clear()
 	d.command_value_override.clear()
 
-	// 12. If fully active, update URL and history.
+	// 13. If fully active, update URL and history.
 	if d.is_fully_active() {
 		// 1. Let newURL be a copy of entryDocument's URL.
 		mut new_url := entry_document.url
@@ -9314,27 +9321,27 @@ pub fn (mut d Document) open_document() !&Document {
 		}
 	}
 
-	// 13. Set is_initial_about_blank to false.
+	// 14. Set is_initial_about_blank to false.
 	d.is_initial_about_blank = false
 
-	// 14. A stream opened while the iframe is firing load must not cause
+	// 15. A stream opened while the iframe is firing load must not cause
 	// a second load event. A later document.open() outside that dispatch
 	// unmutes its next load again.
 	d.mute_iframe_load = d.iframe_load_in_progress
 
-	// 15. Set to no-quirks mode.
+	// 16. Set to no-quirks mode.
 	d.set_quirks_mode(.no)
 
-	// 16. Create HTML parser for scripting.
+	// 17. Create HTML parser for scripting.
 	d.parser = d.create_html_parser_for_scripting()!
 
-	// 17. Set the insertion point to point at just before the end of the input stream (which at this point will be empty).
+	// 18. Set the insertion point to point at just before the end of the input stream (which at this point will be empty).
 	d.parser.update_insertion_point()
 
-	// 18. Update readiness to loading.
+	// 19. Update readiness to loading.
 	d.update_readiness(.loading)
 
-	// 19. Return document.
+	// 20. Return document.
 	return d
 }
 
@@ -10760,8 +10767,8 @@ pub fn (mut d Document) abort() {
 	if d.parser != unsafe { nil } {
 		// 1. Set document's active parser was aborted to true.
 		d.active_parser_was_aborted = true
-		// 2. Abort that parser.
-		d.parser.abort()
+		// 2. Abort that parser with updateReadiness set to true.
+		d.parser.abort_parser(true)
 		// 3. Make document unsalvageable given document and "parser-aborted".
 		d.make_unsalvageable('parser-aborted')
 	}

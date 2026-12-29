@@ -688,6 +688,12 @@ fn (mut p HTMLParser) resume_after_parser_blocking_script() {
 
 // https://html.spec.whatwg.org/multipage/parsing.html#abort-a-parser
 pub fn (mut p HTMLParser) abort() {
+	p.abort_parser(false)
+}
+
+fn (mut p HTMLParser) abort_parser(update_readiness bool) {
+	// Readiness events can synchronously reenter document.abort().
+	if p.aborted { return }
 	p.aborted = true
 	p.stop_parsing = true
 	p.tokenizer.abort()
@@ -695,6 +701,16 @@ pub fn (mut p HTMLParser) abort() {
 	for _, model in p.script_models {
 		mut script := unsafe { &HTMLScriptElementModel(model) }
 		if !script.executed_ { script.cancel_external_fetch() }
+	}
+	mut document := unsafe { &dom.Document(p.document_) }
+	if update_readiness { document.update_readiness(.interactive) }
+	p.pop_all_open_elements()
+	if update_readiness { document.update_readiness(.complete) }
+}
+
+fn (mut p HTMLParser) pop_all_open_elements() {
+	for !p.stack_of_open_elements.is_empty() {
+		p.stack_of_open_elements.pop()
 	}
 }
 
@@ -1041,9 +1057,7 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 			if generation != document.html_parser_stream_generation() { return }
 		}
 		mut mutable_parser := unsafe { &HTMLParser(concrete_parser) }
-		for !mutable_parser.stack_of_open_elements.is_empty() {
-			mutable_parser.stack_of_open_elements.pop()
-		}
+		mutable_parser.pop_all_open_elements()
 	}
 	if document.get_browsing_context() == none {
 		mutable_document.update_readiness(.complete)

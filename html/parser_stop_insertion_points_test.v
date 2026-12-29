@@ -105,3 +105,49 @@ fn parser_stop_drain_tasks() {
 		task.execute()
 	}
 }
+
+@[heap]
+struct ParserAbortObservation {
+mut:
+	states []dom.DocumentReadyState
+	stack_empty []bool
+}
+
+fn test_document_abort_advances_readiness_around_popping_open_elements() {
+	mut document := parser_stop_document()!
+	defer { document.finalize() }
+	document.open()!
+	document.write_strings(['<!doctype html><body><div>pending'])!
+	parser := unsafe { &HTMLParser(document.parser.target) }
+	assert !parser.stack_of_open_elements.is_empty()
+	observation := &ParserAbortObservation{}
+	target := unsafe { &dom.EventTarget(document) }
+	target.add_event_listener_without_options('readystatechange', dom.IDLEventListener.create(&dom.CallbackType{
+		handle_event: fn [observation, document, parser] (_ &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
+			mut observed := unsafe { &ParserAbortObservation(observation) }
+			observed.states << document.readiness()
+			observed.stack_empty << parser.stack_of_open_elements.is_empty()
+			return dom.js_undefined()
+		}
+	}))
+	document.abort()
+	assert parser.aborted
+	assert observation.states == [dom.DocumentReadyState.interactive, .complete]
+	assert observation.stack_empty == [false, true]
+}
+
+fn test_reopening_document_discards_open_elements_without_advancing_readiness() {
+	mut document := parser_stop_document()!
+	defer { document.finalize() }
+	document.open()!
+	document.write_strings(['<!doctype html><body><div>pending'])!
+	parser := unsafe { &HTMLParser(document.parser.target) }
+	assert !parser.stack_of_open_elements.is_empty()
+	document.open()!
+	assert parser.aborted
+	assert parser.stack_of_open_elements.is_empty()
+	assert document.readiness() == .loading
+	assert document.parser.target != voidptr(parser)
+	document.write_strings(['<!doctype html><body><p id="new">new'])!
+	assert document.get_element_by_id('new') != none
+}

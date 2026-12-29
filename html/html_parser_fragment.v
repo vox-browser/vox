@@ -22,9 +22,9 @@ fn dom_html_document_parse_callback(target voidptr, document &dom.Document, mark
 	parser.run()
 }
 
-fn dom_html_parser_abort_callback(target voidptr) {
+fn dom_html_parser_abort_callback(target voidptr, update_readiness bool) {
 	mut parser := unsafe { &HTMLParser(target) }
-	parser.abort()
+	parser.abort_parser(update_readiness)
 }
 
 fn dom_html_parser_feed_callback(target voidptr, input string) {
