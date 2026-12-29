@@ -145,3 +145,21 @@ fn test_svg_ancestor_cache_follows_layout_parents_and_expires_with_projection() 
 	assert layout_offset_in_svg_user_space(leaf, state, last) == css.CSSPixelPoint.from_values(-1.25, 2.5)
 	third.finish()
 }
+
+fn test_completed_coordinate_does_not_mask_replaced_layout_record() {
+	nodes, values, state := coordinate_session_test_chain(1)
+	scope := begin_paint_coordinate_session(state)
+	defer { scope.finish() }
+	node := unsafe { &Node(nodes[0]) }
+	mut old := values[0]
+	assert paint_cumulative_offset(node, state, old) == old.offset
+	assert paint_cumulative_offset(node, state, old) == old.offset
+	mut owner := unsafe { &LayoutState(state) }
+	mut replacement := owner.used_values_store.allocate_with_source(0, old)
+	replacement.offset = css.CSSPixelPoint.from_values(31, 42)
+	old.offset = css.CSSPixelPoint.from_values(17, 23)
+	assert paint_cumulative_offset(node, state, old) == old.offset
+	assert paint_cumulative_offset(node, state, replacement) == replacement.offset
+	assert paint_cumulative_offset(node, state, replacement) == replacement.offset
+	assert paint_cumulative_offset(node, state, old) == old.offset
+}

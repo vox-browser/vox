@@ -71,6 +71,23 @@ fn paint_fragment_is_truncated(node &Node, state &LayoutState, used &UsedValues)
 fn paint_cumulative_offset(node &Node, state &LayoutState, used &UsedValues) css.CSSPixelPoint {
 	session := state.paint_coordinates_
 	if session != unsafe { nil } {
+		// A completed top-level read needs only the position. Keep the
+		// recursive path for misses, cycles and saturation checks. A retained
+		// record can outlive its ordinal, so verify the live slot even on hits.
+		if !retain_coordinate_lookups && voidptr(node) == voidptr(used.node()) {
+			index := used.node().layout_index()
+			if index < session.entries.len {
+				entry := &session.entries[index]
+				if entry.status == 2 && entry.owner == voidptr(used)
+					&& voidptr(state.used_values_store.find(index)) == voidptr(used) {
+					if trace_direct_coordinates {
+						mut diagnostics := unsafe { &PaintCoordinateSession(session) }
+						diagnostics.direct_hits++
+					}
+					return entry.value.position
+				}
+			}
+		}
 		if value := cached_paint_coordinate(node, state, used, session, 0) { return value.position }
 	}
 	mut offset := css.CSSPixelPoint{}
