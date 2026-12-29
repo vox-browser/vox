@@ -61,14 +61,7 @@ fn browser_image_resource_is_svg(address dom.URL) bool {
 }
 
 fn browser_decode_svg_image(address dom.URL, bytes []u8) !html.DecodedImageData {
-	mut document := dom.Document.create(address)
-	document.set_document_type(.xml)
-	document.set_content_type('image/svg+xml')
-	document.set_is_svg_image_document(true)
-	html.parse_xml_document_source(document, bytes.bytestr()) or {
-		document.finalize()
-		return err
-	}
+	mut document := html.decode_svg_image_document(address, bytes)!
 	root := document.document_element() or {
 		document.finalize()
 		return error('SVG image has no document element')

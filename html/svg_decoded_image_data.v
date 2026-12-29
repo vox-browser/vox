@@ -3,6 +3,29 @@
 module html
 
 import dom
+import encoding
+
+// SVG image requests have no transport charset here. A BOM wins over the XML
+// declaration, and unlabelled images must be well-formed UTF-8.
+pub fn decode_svg_image_document(address dom.URL, bytes []u8) !&dom.Document {
+	label := run_html_bom_sniff(bytes) or { get_an_xml_encoding(bytes) or { 'UTF-8' } }
+	source := if label == 'UTF-8' {
+		encoding.decode_source_utf8_whole_to_utf8(bytes, true, true)!
+	} else {
+		decoder := encoding.TextDecoder.construct(label, encoding.TextDecoderOptions{ fatal: true })!
+		decoder.decode(bytes, encoding.TextDecodeOptions{})!
+	}
+	mut document := dom.Document.create(address)
+	document.set_document_type(.xml)
+	document.set_content_type('image/svg+xml')
+	document.set_encoding(label)
+	document.set_is_svg_image_document(true)
+	parse_xml_document_source(document, source) or {
+		document.finalize()
+		return err
+	}
+	return document
+}
 
 @[heap]
 pub struct SVGDecodedImageData {
