@@ -819,6 +819,16 @@ fn test_fractional_resize_after_halving_preserves_shadow_and_foreground_colors()
 		[[725, 343, 231, 177, 149], [714, 344, 187, 173, 188]])
 }
 
+fn test_reduced_blur_maps_the_destination_frame_before_recentering() {
+	// Chromium 157. With two half-size passes, cancelling the frame
+	// lowers red from 253 to 251 outside the translated shadow.
+	check_split_blur_shadow(68, 56, 25, 39, 31.0625, 105, 178,
+		[[45, 14, 253, 236, 171], [47, 14, 253, 236, 171]])
+	// A transparent shadow isolates the opposite edge after one halving.
+	check_split_blur_shadow(68, 199, 25, 52, 13.28125, 51, 0,
+		[[106, 188, 253, 233, 167], [105, 197, 253, 229, 164]])
+}
+
 fn test_fractional_resize_preserves_the_shared_shadow_crop_origin() {
 	// Chromium 157. At the first tile boundary the foreground starts
 	// 12 pixels below the mask input. Rebasing it lowers green to 208.

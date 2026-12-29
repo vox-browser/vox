@@ -210,11 +210,17 @@ fn blur_resize_axis(length i32, scale f32, extent f32, origin i32) (f32, f32) {
 	return inverse + offset, far + offset
 }
 
-// Keep the rounding of the forward transform before inverting it.
-fn blur_resize_span(length i32, current f32, next f32, extent f32) f32 {
+// After a half-size pass the source is centered on its own grid. Map
+// the destination edges and center through the inverse scale separately.
+// Cancelling the one-texel frame before rounding can move a bilinear
+// sample across a byte boundary on either triangle.
+fn blur_reduced_resize_axis(length i32, current f32, next f32, extent f32, center f32) (f32, f32) {
 	half := f32(length) * .5
 	forward := (half * next) / (half * current)
-	return extent * (f32(1) / forward)
+	inverse := f32(1) / forward
+	middle := (extent + 1) * inverse
+	far := (2 * extent + 1) * inverse
+	return center + (inverse - middle), center + (far - middle)
 }
 
 // The centered grid can include a partial texel beyond each ink edge.
@@ -254,9 +260,9 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 			// when it includes a partial texel on either side. Interpolate
 			// between its two edges in framed texture coordinates.
 			subset[0], subset[1] = border, border
-			dx := blur_resize_span(stage.ink_width, current, next, nx)
-			dy := blur_resize_span(stage.ink_height, current, next, ny)
-			mapping = [x + 1 - dx, y + 1 - dy, x + 1 + dx, y + 1 + dy]!
+			left, right := blur_reduced_resize_axis(stage.ink_width, current, next, nx, x + border)
+			top, bottom := blur_reduced_resize_axis(stage.ink_height, current, next, ny, y + border)
+			mapping = [left, top, right, bottom]!
 		} else if framed {
 			subset[0] = rows.subset_offset[0] + border
 			subset[1] = rows.subset_offset[1] + border
