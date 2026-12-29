@@ -2235,6 +2235,10 @@ pub fn (model &HTMLInputElementModel) allowed_value_step() ?f64 {
 	if parsed <= 0 {
 		return model.default_step() * model.step_scale_factor()
 	}
+	// Calendar inputs can represent only whole days, months or weeks.
+	if model.type_state_ in [.date, .month, .week] {
+		return math.max(1.0, math.round(parsed)) * model.step_scale_factor()
+	}
 	return parsed * model.step_scale_factor()
 }
 

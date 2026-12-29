@@ -46,6 +46,23 @@ fn test_input_type_sanitization_number_range_and_stepping() {
 	assert color.value() == '#aabbcc'
 }
 
+fn test_calendar_inputs_round_fractional_steps_before_scaling() {
+	elements := input_test_elements('<input type="date" min="2026-01-01" step="1.5"><input type="week" min="2026-W01" step="2.5"><input type="month" min="2026-01" step="0.1"><input type="time" step="1.5">')
+	starts := ['2026-01-01', '2026-W01', '2026-01']
+	ends := ['2026-01-03', '2026-W04', '2026-02']
+	for i, start in starts {
+		mut model := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(elements[i]) })
+		model.set_value(start)!
+		model.step_up(1)!
+		assert model.value() == ends[i]
+		assert !model.suffering_from_a_step_mismatch()
+		model.step_down(1)!
+		assert model.value() == start
+	}
+	clock := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(elements[3]) })
+	assert clock.allowed_value_step()? == 1500
+}
+
 fn dispatch_input_ua_event(element &dom.Element, event &dom.Event) {
 	target := unsafe { &dom.EventTarget(element.as_node()) }
 	target.dispatch_event(event)
