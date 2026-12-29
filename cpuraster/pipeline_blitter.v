@@ -511,6 +511,49 @@ fn (mut b PipelineBlitter) blit_anti_rect(x int, y int, width int, height int, l
 	default_blit_anti_rect(mut b, x, y, width, height, left_alpha, right_alpha)
 }
 
+// A constant color is already clamped by new_constant_blitter. Source-over
+// prescales all four channels by the mask before blending. Keep that product
+// separate from the fused destination multiply-add, including for alpha.
+fn (b &PipelineBlitter) can_blit_constant_over_mask() bool {
+	return !b.lowp && b.mode == .src_over && b.prescale && !b.shaded && !b.imaged
+		&& !b.filtered && !b.tinted && !b.scaled
+		// Clamping preserves NaNs. Those must still blend at zero coverage.
+		&& b.fr >= 0 && b.fg >= 0 && b.fb >= 0 && b.fa >= 0
+}
+
+// Inputs are finite and nonnegative. Round the scaled result to
+// nearest even without the general f64 conversion in round_u32. Unbounded
+// colors can exceed the destination range even after source clamping.
+@[inline]
+fn mask_over_byte(destination u8, inverse f32, source f32) u8 {
+	value := mad(f32(destination) * inv_255, inverse, source)
+	scaled := value * f32(255)
+	if scaled >= 255 {
+		return 255
+	}
+	whole := u32(scaled)
+	fraction := scaled - f32(whole)
+	return u8(whole + u32(fraction > 0.5 || (fraction == 0.5 && whole & 1 != 0)))
+}
+
+fn (b &PipelineBlitter) blit_constant_over_mask(mask []u8, src int, dst int, width int) {
+	mut pixels := unsafe { b.pixels }
+	for i in 0 .. width {
+		coverage := mask[src + i]
+		if coverage == 0 {
+			continue
+		}
+		t := f32(coverage) * inv_255
+		a := b.fa * t
+		inverse := highp_inv(a)
+		o := dst + i * 4
+		pixels[o] = mask_over_byte(pixels[o], inverse, b.fr * t)
+		pixels[o + 1] = mask_over_byte(pixels[o + 1], inverse, b.fg * t)
+		pixels[o + 2] = mask_over_byte(pixels[o + 2], inverse, b.fb * t)
+		pixels[o + 3] = mask_over_byte(pixels[o + 3], inverse, a)
+	}
+}
+
 fn (mut b PipelineBlitter) blit_mask(mask &Mask, clip IRect) {
 	width, height := clip.width(), clip.height()
 	// An image shader may sample storage shared with the destination.
@@ -532,6 +575,10 @@ fn (mut b PipelineBlitter) blit_mask(mask &Mask, clip IRect) {
 	}
 	for row in 0 .. height {
 		src := mask.index(clip.left, clip.top + row)
+		if b.can_blit_constant_over_mask() {
+			b.blit_constant_over_mask(mask.image, src, b.offset(clip.left, clip.top + row), width)
+			continue
+		}
 		for i in 0 .. width {
 			b.blit(clip.left + i, clip.top + row, 1, .mask, mask.image[src + i])
 		}
@@ -553,6 +600,10 @@ fn scan_pipeline_mask(context voidptr, first i32, end i32) {
 	for row in int(first) .. int(end) {
 		src := scan.offsets.source + row * scan.source_pitch
 		dst := scan.offsets.target + row * blitter.row_bytes
+		if blitter.can_blit_constant_over_mask() {
+			blitter.blit_constant_over_mask(scan.coverage, src, dst, scan.clip.width())
+			continue
+		}
 		y := scan.clip.top + row
 		for i in 0 .. scan.clip.width() {
 			x := scan.clip.left + i
