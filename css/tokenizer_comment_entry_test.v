@@ -42,11 +42,16 @@ fn test_comment_entry_keeps_comments_and_non_comment_slashes() {
 	assert_comment_entry_tokens('/**/ /**/', [.whitespace, .whitespace, .whitespace, .end_of_file], ['/**/', ' ', '/**/', ''])
 	assert_comment_entry_tokens('a/**/b', [.ident, .whitespace, .ident, .end_of_file], ['a', '/**/', 'b', ''])
 	assert_comment_entry_tokens('1/**/px', [.number, .whitespace, .ident, .end_of_file], ['1', '/**/', 'px', ''])
-	// Preserve the existing scanner's unterminated-comment boundary, including
-	// the final unconsumed code point. Repairing that behavior is a separate fix.
-	assert_comment_entry_tokens('/*', [.whitespace, .end_of_file], ['/*', ''])
-	assert_comment_entry_tokens('/*x', [.whitespace, .ident, .end_of_file], ['/*', 'x', ''])
-	assert_comment_entry_tokens('/*xy', [.whitespace, .ident, .end_of_file], ['/*x', 'y', ''])
+}
+
+fn test_unterminated_comment_consumes_the_final_code_point() {
+	for source in ['/*', '/*x', '/*xy', '/**', '/*x\n', '/*😀'] {
+		assert_comment_entry_tokens(source, [.whitespace, .end_of_file], [source, ''])
+	}
+	tokens := Tokenizer.tokenize('a/*x\r\n', 'utf-8')
+	assert tokens.len == 3
+	assert tokens[1].original_source_text() == '/*x\n'
+	assert tokens[2].start_position() == TokenPosition{ line: 1, column: 0 }
 }
 
 fn test_comment_entry_keeps_filtered_unicode_source_positions() {

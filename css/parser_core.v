@@ -1896,7 +1896,7 @@ fn (mut tokenizer Tokenizer) consume_comments() {
 
 		for {
 			twin_inner := tokenizer.peek_twin()
-			if is_eof(twin_inner.first) || is_eof(twin_inner.second) {
+			if is_eof(twin_inner.first) {
 				log_parse_error()
 				return
 			}
