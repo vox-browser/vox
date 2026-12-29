@@ -200,3 +200,29 @@ fn test_generated_pseudo_ancestor_filter_tracks_parent_changes_and_other_rules()
 		assert pseudo_recompute_has_style(link, .after) == (name != 'outside')
 	}
 }
+
+fn test_pseudo_custom_data_cleared_on_candidate_miss_and_failed_creation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
+	mut document_node := document.as_node()
+	document_node.append_child(element.as_node())!
+	// Removing the class drops the before candidate. After still has a
+	// matching declaration, but content:none prevents its creation.
+	add_document_author_style_sheet(document,
+		'div::after{content:none;--label:inactive}' +
+		'.on::before,.on::after{content:"label";--label:active}')
+	computer := css_style_computer_for(document)
+	mut target := dom.AbstractElement.new(element, none)
+	mut changed := false
+	for active in [true, false, true, false] {
+		element.set_attribute_value('class', if active { 'on' } else { 'off' })
+		_, _ = computer.recompute_style_with_invalidation(mut target, &changed)
+		for kind in [dom.PseudoElement.before, .after] {
+			pseudo := dom.AbstractElement.new(element, kind)
+			assert (pseudo.computed_properties() != none) == active
+			assert (pseudo.custom_property_data() != none) == active
+		}
+	}
+}

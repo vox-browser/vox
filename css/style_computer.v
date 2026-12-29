@@ -5,7 +5,11 @@ import processmetrics
 
 import dom
 import math
+import os
 import platform
+
+const single_pseudo_clear = os.getenv('VOX_SINGLE_PSEUDO_CLEAR') != '0'
+const trace_single_pseudo_clear = os.getenv('VOX_TRACE_SINGLE_PSEUDO_CLEAR') == '1'
 
 // Faithful translation of Ladybird's CSS/StyleComputer.cpp and the generated property metadata used
 // by its cascade.
@@ -1268,8 +1272,13 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 				invalidation = required_invalidation_after_style_change_full()
 			}
 			pseudo_abstract.set_computed_properties(none)
-			// Candidate-cache misses bypass pseudo-style creation entirely.
-			pseudo_abstract.set_custom_property_data(none)
+			// compute_style_impl clears custom data on failed creation.
+			// A candidate miss bypasses that cleanup.
+			if !has_candidate || !single_pseudo_clear {
+				pseudo_abstract.set_custom_property_data(none)
+			} else if trace_single_pseudo_clear {
+				eprintln('VOX_SINGLE_PSEUDO_CLEAR')
+			}
 		}
 	}
 	for ancestor in pseudo_filter_ancestors {
