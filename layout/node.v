@@ -681,6 +681,11 @@ pub fn (n &Node) is_scroll_container() bool {
 	if n.is_viewport() {
 		return true
 	}
+	// Replaced boxes clip overflowing content without providing a scrollport.
+	// Flex and grid automatic minimum sizes still use the computed overflow.
+	if n.is_replaced_box() {
+		return false
+	}
 	styled := n.as_node_with_style() or { return false }
 	computed := styled.computed_values()
 	x := computed.overflow_x()

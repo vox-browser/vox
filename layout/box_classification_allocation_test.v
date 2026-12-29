@@ -55,3 +55,16 @@ fn test_scroll_and_position_classification_keeps_axis_and_viewport_rules() {
 	viewport := Viewport.new(document, css.ComputedProperties.new())
 	assert unsafe { &Node(viewport) }.is_scroll_container()
 }
+
+fn test_replaced_boxes_clip_without_becoming_scroll_containers() {
+	mut document := html.parse_document('<!doctype html><div id="outer" style="overflow:auto"><svg id="svg" width="20" height="20" style="overflow:hidden"><rect width="40" height="40"/></svg><canvas id="canvas" style="overflow:scroll;width:20px;height:20px"></canvas></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 200, 100)
+	for id in ['outer', 'svg', 'canvas'] {
+		element := document.get_element_by_id(id)?
+		node := unsafe { &Node(element.as_node().unsafe_layout_node()?.real_layout_handle()) }
+		assert node.is_replaced_box() == (id != 'outer')
+		assert node.is_scroll_container() == (id == 'outer')
+		assert flex_item_is_scroll_container(node)
+	}
+}
