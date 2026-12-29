@@ -104,3 +104,36 @@ fn test_restore_keeps_inline_cache_without_pass_records() {
 	assert voidptr(restored) == voidptr(cache)
 	assert state.relayout_records_.len == 0
 }
+
+fn test_previous_pass_values_reuse_only_the_same_box_without_allocating() {
+	mut previous := LayoutState.new()
+	mut state := LayoutState.new()
+	node := &NodeWithStyle{
+		layout_index_: 3
+		previous_layout_index_: 19
+	}
+	assert previous_pass_used_values(state, node) == none
+	state.previous_state_ = previous
+	mut current := previous.used_values_store.allocate(3)
+	current.node_ = &NodeWithStyle{}
+	assert previous_pass_used_values(state, node) == none
+	mut old := previous.used_values_store.allocate(19)
+	old.node_ = node
+	mut workspace := platform.new_arena('previous pass lookup test')
+	defer { workspace.release() }
+	entry := workspace.enter()
+	defer { workspace.leave(entry) }
+	before := workspace.usage().used
+	for _ in 0 .. 1024 {
+		value := previous_pass_used_values(state, node) or { panic('lost reindexed box') }
+		assert voidptr(value) == voidptr(old)
+	}
+	$if prealloc {
+		assert workspace.usage().used == before
+	}
+	current.node_ = node
+	preferred := previous_pass_used_values(state, node) or { panic('lost current box') }
+	assert voidptr(preferred) == voidptr(current)
+	state.subtree_root = node
+	assert previous_pass_used_values(state, node) == none
+}
