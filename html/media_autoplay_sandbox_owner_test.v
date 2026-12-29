@@ -126,3 +126,25 @@ fn test_sandboxed_autoplay_keeps_automatic_preload_none_deferred_but_explicit_lo
 		autoplay_sandbox_drain(media)
 	}
 }
+
+fn test_paused_autoplay_overrides_preload_none_without_restarting_playback() {
+	for kind in ['audio', 'video'] {
+		mut media := autoplay_sandbox_owner(kind)!
+		media.set_muted(true)
+		media.pause()
+		assert !media.is_eligible_for_autoplay()
+		fetches := &AutoplaySandboxFetches{}
+		media.set_fetch_hook(fn [fetches] (_ dom.URL, _ u64) !MediaResourceResponse {
+			mut observed := unsafe { &AutoplaySandboxFetches(fetches) }
+			observed.count++
+			return MediaResourceResponse{ mime_type: 'video/mp4', duration: 20, buffered_end: 20 }
+		})
+		media.set_source('/movie.mp4')
+		media.select_resource()!
+		autoplay_sandbox_drain(media)
+		assert fetches.count == 1
+		assert media.ready_state() == .have_enough_data
+		assert media.paused() && !media.is_eligible_for_autoplay()
+		assert media.event_count('play') == 0 && media.event_count('playing') == 0
+	}
+}

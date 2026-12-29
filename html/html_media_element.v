@@ -1334,7 +1334,9 @@ fn (element &HTMLMediaElement) should_wait_for_an_implementation_defined_event_b
 	if !element.preload_attribute_is_in_none_state() || !element.paused_ {
 		return false
 	}
-	if element.is_eligible_for_autoplay() && element.is_allowed_to_play() {
+	// Pausing disarms automatic playback, but a permitted autoplay attribute
+	// still overrides the preload hint so metadata and the first frame arrive.
+	if element.autoplay_attribute_is_permitted() && element.is_allowed_to_play() {
 		return false
 	}
 	return true
@@ -2265,7 +2267,11 @@ pub fn (mut element HTMLMediaElement) advance_playback(elapsed_seconds f64) {
 }
 
 pub fn (element &HTMLMediaElement) is_eligible_for_autoplay() bool {
-	if !element.can_autoplay_ || !element.paused_ || !element.autoplay() || !element.allow_autoplay_ {
+	return element.can_autoplay_ && element.paused_ && element.autoplay_attribute_is_permitted()
+}
+
+fn (element &HTMLMediaElement) autoplay_attribute_is_permitted() bool {
+	if !element.autoplay() || !element.allow_autoplay_ {
 		return false
 	}
 	if html_element := element.associated_element_ {
