@@ -100,13 +100,30 @@ fn test_wide_blur_snaps_both_halfway_edges_in_device_coordinates() {
 	check_blur_grid_samples(63, 10.2578125, [[39, -11, 0, 10], [56, 21, 1, 99], [10, 42, 2, 214]])
 }
 
+fn test_wide_blur_uses_the_reduced_sigma_of_each_axis() {
+	// Chromium 157, #4385ff on black. At these three nearby radii the
+	// vertical kernel rounds down on one edge, both edges, then neither.
+	check_blur_grid_samples(99, 45.546, [[25, -53, 0, 6], [73, 117, 0, 5]])
+	check_blur_grid_samples(99, 45.546875, [[25, -53, 0, 5], [18, 96, 0, 9], [73, 117, 0, 5]])
+	check_blur_grid_samples(99, 45.547, [[25, -53, 0, 6], [73, 117, 0, 6]])
+	check_blur_grid_samples(63, 45.546875, [[-16, -53, 1, 5], [78, 117, 1, 5]])
+	// Transpose the rectangle and check the horizontal pass with a
+	// green channel that lands on a byte boundary before the second pass.
+	check_blur_rect_samples(65, 99, [u8(41), 42, 43, 255]!, 45.546875,
+		[[-42, -42, 1, 1], [98, 49, 1, 6], [106, 140, 1, 1]])
+}
+
 fn check_blur_grid_samples(ink_width int, sigma f32, samples [][]int) {
+	check_blur_rect_samples(ink_width, 65, [u8(67), 133, 255, 255]!, sigma, samples)
+}
+
+fn check_blur_rect_samples(ink_width int, ink_height int, rgba [4]u8, sigma f32, samples [][]int) {
 	pad := int(math.ceil(3 * sigma))
-	width, height := ink_width + 2 * pad, 65 + 2 * pad
+	width, height := ink_width + 2 * pad, ink_height + 2 * pad
 	mut src := []u8{len: width * height * 4}
-	for y in pad .. pad + 65 {
+	for y in pad .. pad + ink_height {
 		for x in pad .. pad + ink_width {
-			for c, value in [u8(67), 133, 255, 255] {
+			for c, value in rgba {
 				src[(y * width + x) * 4 + c] = value
 			}
 		}
@@ -114,7 +131,7 @@ fn check_blur_grid_samples(ink_width int, sigma f32, samples [][]int) {
 	mut dst := []u8{len: src.len}
 	bg := []u8{len: src.len}
 	assert document_color_blur(src.data, i32(width), i32(height), i32(width * 4), dst.data,
-		sigma, i32(pad), i32(pad), i32(ink_width), 65,
+		sigma, i32(pad), i32(pad), i32(ink_width), i32(ink_height),
 		backdrop: bg.data
 		backdrop_pitch: i32(width * 4)
 	) == 1

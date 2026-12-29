@@ -14,7 +14,7 @@ from forum_news_pixels import REPO, VOX, executable_identity
 from test_linux_browser import rendered_png_rows
 
 
-def fixture(width, painted):
+def fixture(width, painted=False):
     # Keep the body at zero height. Absolutely positioned children leave
     # horizontal scroll space even when nothing paints beyond the viewport.
     return f"""<!doctype html>
@@ -41,11 +41,11 @@ i+i {{ background:#f22d20bf }}
 
 @unittest.skipUnless(sys.platform == 'darwin', 'Requires the macOS Metal renderer')
 class BlurTileTests(unittest.TestCase):
-    def capture(self, width, painted=False):
+    def capture(self, html):
         with tempfile.TemporaryDirectory(prefix='blur-tiles-', dir=REPO / 'Build') as tmp:
             page = Path(tmp) / 'index.html'
             png = Path(tmp) / 'document.png'
-            page.write_text(fixture(width, painted))
+            page.write_text(html)
             env = {k: v for k, v in os.environ.items()
                    if not k.startswith(('VOX_', 'LADYBIRD_', 'DYLD_', 'GC_'))}
             env.update(VOX_PROFILE_DIR=str(Path(tmp) / 'profile'), VOX_CAPTURE_DOCUMENT_ONLY='1',
@@ -65,9 +65,9 @@ class BlurTileTests(unittest.TestCase):
 
     def test_shared_shadow_crops_and_horizontal_overflow(self):
         identity = executable_identity(VOX)
-        narrow = self.capture(800)
-        blank = self.capture(1600)
-        painted = self.capture(1600, painted=True)
+        narrow = self.capture(fixture(800))
+        blank = self.capture(fixture(1600))
+        painted = self.capture(fixture(1600, painted=True))
         self.assertEqual(executable_identity(VOX), identity)
         # These rows observe the shared crop origin and its source limit.
         self.check_pixel(narrow, 375, 261, (223, 211, 171))
@@ -77,6 +77,23 @@ class BlurTileTests(unittest.TestCase):
         self.assertTrue(narrow == blank, 'Blank overflow changed the visible picture')
         self.check_pixel(blank, 440, 384, (236, 203, 152))
         self.check_pixel(painted, 440, 384, (233, 203, 151))
+
+    def test_wide_blur_rounding_before_shadow_and_contrast(self):
+        # The 65px height reduces to a slightly smaller sigma than the
+        # 80px width. Contrast amplifies the rounding at both outer edges.
+        image = self.capture("""<!doctype html>
+<style>
+body { margin:0; background:#fea }
+div { position:absolute; left:520px; top:343px; width:80px; height:65px;
+      filter:opacity(.6) contrast(1.4) blur(45.546875px)
+             drop-shadow(-4px 5px 2px #273678b2) contrast(1.6) }
+i { display:block; float:left; width:40px; height:100%; background:#235bf0 }
+i+i { background:#f22d20bf }
+</style>
+<div><i></i><i></i></div>""")
+        self.check_pixel(image, 502, 290, (245, 229, 170))
+        self.check_pixel(image, 502, 445, (237, 222, 170))
+        self.check_pixel(image, 514, 460, (242, 226, 169))
 
 
 if __name__ == '__main__':

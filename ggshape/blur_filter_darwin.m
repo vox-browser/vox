@@ -201,10 +201,11 @@ typedef struct {
   const float *matrices;
   int32_t matrix_count;
   int32_t subset[4];
+  int32_t kernel_index;
 } VoxBlurPass;
 
 static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *dst,
-                             float *pairs, VoxBlurPass *passes, int length, int channels,
+                             float *kernels, VoxBlurPass *passes, int length, int channels,
                              const uint8_t *backdrop, int backdrop_pitch) {
   if (!src || !dst || sw <= 0 || sh <= 0 || sw > 16384 || sh > 16384 ||
       pitch < sw * channels || length < 1)
@@ -283,6 +284,7 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
       if (output && composite)
         [output replaceRegion:MTLRegionMake2D(0, 0, pass->width, pass->height)
                   mipmapLevel:0 withBytes:backdrop bytesPerRow:backdrop_pitch];
+      float *pairs = kernels + 56 * pass->kernel_index;
       ok = output && (draw
           ? vox_shadow_encode_render(command, input, output, pass->mapping, pairs, info, composite, pass->matrices, pass->matrix_count)
           : vox_shadow_encode_compute(command, input, output, pass->mapping, pairs, info, pass->matrices, pass->matrix_count));
@@ -306,6 +308,6 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
 static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
                                   int count, int direction) {
-  VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}, NULL, 0, {0}};
+  VoxBlurPass pass = {dw, dh, count, direction, {mapping[0], mapping[1], mapping[2], mapping[3]}, NULL, 0, {0}, 0};
   return vox_filter_passes(src, sw, sh, sw, dst, pairs, &pass, 1, 1, NULL, 0);
 }
