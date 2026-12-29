@@ -1935,15 +1935,26 @@ fn run_column_flex_formatting_context(mut state LayoutState, container &Node, mu
 		?CSSPixels(none)
 	}
 	if !legacy_webkit_box && container_style.flex_wrap() != .nowrap {
+		mut auto_minimum := ?CSSPixels(none)
 		if container_height == none {
-			// A definite max-height bounds line collection even when height is auto.
-			maximum := container.computed_values().size_value(.max_height)
+			// An automatic height wraps at the maximum, with min-height taking
+			// precedence. Resolve both against the same border-box edges.
+			maximum := container_style.size_value(.max_height)
 			if maximum.is_length() || (maximum.is_calculated() && !maximum.contains_percentage()) {
-				container_height = resolve_flex_main_size(container,maximum,none,container_state,false)
+				container_height = resolve_flex_main_size(container, maximum, none, container_state, false)
+				if limit := container_height {
+					height := container_style.size_value(.height)
+					if height.is_auto() && !size_has_keyword_calc_size(height) {
+						minimum := resolve_flex_main_size(container, container_style.size_value(.min_height),
+							none, container_state, false) or { CSSPixels.new(0) }
+						auto_minimum = minimum
+						container_height = css_pixels_max(minimum, limit)
+					}
+				}
 			}
 		}
 		if definite_height := container_height {
-			return run_wrapping_column_flex_formatting_context(mut state, container, mut container_state, items, container_width, definite_height, layout_mode)
+			return run_wrapping_column_flex_formatting_context(mut state, container, mut container_state, items, container_width, definite_height, auto_minimum, layout_mode)
 		}
 	}
 	row_gap := flex_formatting_context_main_gap(container, container_height or {
@@ -2158,8 +2169,8 @@ fn run_column_flex_formatting_context(mut state LayoutState, container &Node, mu
 	}
 }
 
-fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container &Node, mut container_state UsedValues, items []&Node, container_width CSSPixels, main_size CSSPixels, layout_mode LayoutMode) FormattingContextResult {
-	row_gap := flex_formatting_context_main_gap(container, main_size, false)
+fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container &Node, mut container_state UsedValues, items []&Node, container_width CSSPixels, wrap_limit CSSPixels, auto_minimum ?CSSPixels, layout_mode LayoutMode) FormattingContextResult {
+	row_gap := flex_formatting_context_main_gap(container, wrap_limit, false)
 	column_gap := flex_formatting_context_cross_gap(container, container_width, false)
 	mut bases := []CSSPixels{cap: items.len}
 	mut main_edges := []CSSPixels{cap: items.len}
@@ -2187,13 +2198,13 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 		if width := forced_width {
 			forced_width = clamp_layout_content_size(item, width, container_width, item_state, true)
 		}
-		laid_out := layout_independent_child(mut state, item, mut container_state, container_width, main_size, forced_width, none)
-		base := flex_base_height(mut state, item, main_size, laid_out.content_height(), laid_out)
-		defer_automatic_minimum := can_skip_automatic_minimum_size_for_item(item, laid_out, container_state, base, false, main_size)
+		laid_out := layout_independent_child(mut state, item, mut container_state, container_width, wrap_limit, forced_width, none)
+		base := flex_base_height(mut state, item, wrap_limit, laid_out.content_height(), laid_out)
+		defer_automatic_minimum := can_skip_automatic_minimum_size_for_item(item, laid_out, container_state, base, false, wrap_limit)
 			&& item.computed_values().size_value(.min_height).is_auto()
-		minimum := flex_used_main_minimum(mut state, item, laid_out, false, main_size,
+		minimum := flex_used_main_minimum(mut state, item, laid_out, false, wrap_limit,
 			defer_automatic_minimum, false)
-		maximum := flex_used_main_maximum(mut state, item, laid_out, false, main_size)
+		maximum := flex_used_main_maximum(mut state, item, laid_out, false, wrap_limit)
 		bases << base
 		main_edges << flex_or_grid_item_outer_block_edges(laid_out)
 		minimums << minimum
@@ -2204,11 +2215,13 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 
 	mut lines := []FlexLine{cap: 4}
 	mut line := new_flex_line(8, false)
+	mut largest_line := CSSPixels.new(0)
 	mut occupied := CSSPixels.new(0)
 	for index, item in items {
 		outer := hypotheticals[index].plus(main_edges[index])
 		addition := if line.items.len > 0 { outer.plus(row_gap) } else { outer }
-		if line.items.len > 0 && occupied.plus(addition).raw_value() > main_size.raw_value() {
+		if line.items.len > 0 && occupied.plus(addition).raw_value() > wrap_limit.raw_value() {
+			largest_line = css_pixels_max(largest_line, occupied)
 			lines << line
 			line = new_flex_line(8, false)
 			occupied = CSSPixels.new(0)
@@ -2225,6 +2238,13 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 		lines << line
 	}
 
+	// Shrink the automatic size to the largest collected line before flexing.
+	// An explicit or parent-assigned height remains fixed.
+	main_size := if minimum := auto_minimum {
+		css_clamp(css_pixels_max(largest_line, occupied), minimum, wrap_limit)
+	} else {
+		wrap_limit
+	}
 	mut line_cross_sizes := []CSSPixels{cap: lines.len}
 	for line_index in 0 .. lines.len {
 		mut current_line := lines[line_index]

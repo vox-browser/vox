@@ -917,7 +917,7 @@ fn calculate_intrinsic_column_flex_width(mut state LayoutState, container &Node,
 		}
 		if main_size := available_main_size {
 			container_state.set_content_width(largest)
-			result := run_wrapping_column_flex_formatting_context(mut state, container, mut container_state, items, largest, main_size, .intrinsic_sizing)
+			result := run_wrapping_column_flex_formatting_context(mut state, container, mut container_state, items, largest, main_size, none, .intrinsic_sizing)
 			return result.automatic_content_width
 		}
 		return largest
