@@ -728,8 +728,12 @@ pub fn (mut context WebGLRenderingContext) get_parameter(pname GLenum) WebGLPara
 		return WebGLParameterValue{kind:.object,object:array.object.handle_,vertex_array_oes:array}
 	}
  match pname {
-  array_buffer_binding,element_array_buffer_binding {
-   target:=if pname==array_buffer_binding {array_buffer} else {element_array_buffer}
+  element_array_buffer_binding {
+   buffer := context.element_buffer_binding() or { return WebGLParameterValue{} }
+   return WebGLParameterValue{kind:.object, object:buffer.object.handle_, buffer:buffer}
+  }
+  array_buffer_binding {
+   target:=array_buffer
    handle:=context.bound_buffers[target] or {return WebGLParameterValue{}}
    return WebGLParameterValue{kind:.object,object:handle,buffer:context.retained_buffer_binding(target)}
   }

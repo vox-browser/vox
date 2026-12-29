@@ -42,6 +42,7 @@ mut:
 	vertex_arrays                       map[GLuint]&WebGLVertexArrayObject
 	vertex_arrays_oes                   map[GLuint]&WebGLVertexArrayObjectOES
 	bound_buffers                       map[GLenum]GLuint
+	default_element_buffer              ?&WebGLBuffer
 	bound_buffer_objects                map[GLenum]&WebGLBuffer
 	uniform_buffer_bindings              map[GLuint]&WebGLBuffer
 	default_feedback_buffer_bindings     map[GLuint]&WebGLBuffer
@@ -257,6 +258,7 @@ pub fn (mut context WebGLRenderingContext) reset_to_default_state() {
 fn (mut context WebGLRenderingContext) initialize_restored_client_state() {
 	context.error_ = no_error
 	context.bound_buffers.clear()
+	context.default_element_buffer = none
 	context.bound_buffer_objects.clear()
 	context.bound_framebuffer = 0
 	context.bound_framebuffer_object = none
@@ -283,6 +285,7 @@ pub fn (mut context WebGLRenderingContext) reset_context_state_after_loss() {
 
 pub fn (mut context WebGLRenderingContext) reset_client_side_webgl_state() {
 	context.bound_buffers.clear()
+	context.default_element_buffer = none
 	context.bound_buffer_objects.clear()
 	context.bound_framebuffer = 0
 	context.bound_framebuffer_object = none
@@ -431,6 +434,29 @@ fn (mut context WebGLRenderingContext) object_handle_for_query(object &WebGLObje
 	return handle_result.value
 }
 
+// ELEMENT_ARRAY_BUFFER belongs to the selected VAO, including the default VAO.
+fn (context &WebGLRenderingContext) element_buffer_binding() ?&WebGLBuffer {
+	if array := context.current_vertex_array {
+		return array.element_buffer
+	}
+	if array := context.current_vertex_array_oes {
+		return array.element_buffer
+	}
+	return context.default_element_buffer
+}
+
+fn (mut context WebGLRenderingContext) set_element_buffer_binding(buffer ?&WebGLBuffer) {
+	if array := context.current_vertex_array {
+		mut selected := unsafe { &WebGLVertexArrayObject(array) }
+		selected.element_buffer = buffer
+	} else if array := context.current_vertex_array_oes {
+		mut selected := unsafe { &WebGLVertexArrayObjectOES(array) }
+		selected.element_buffer = buffer
+	} else {
+		context.default_element_buffer = buffer
+	}
+}
+
 pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&WebGLBuffer) {
     context.native.make_current()
     if value := buffer {
@@ -448,6 +474,10 @@ pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&W
     if value := buffer {
         mut mutable_value := unsafe { &WebGLBuffer(value) }
         mutable_value.is_compatible_with(target)
+    }
+    if target == element_array_buffer {
+        context.set_element_buffer_binding(buffer)
+    } else if value := buffer {
         context.bound_buffers[target] = value.object.handle_
         unsafe { context.bound_buffer_objects[target] = value }
     } else {
@@ -492,6 +522,11 @@ pub fn (mut context WebGLRenderingContext) delete_buffer(buffer ?&WebGLBuffer) {
 		context.native.dispatch('delete_buffer', handle)
 		C.vox_gl_delete_object(0, value.object.native_handle_)
 		context.unbind_deleted_indexed_buffer(value)
+		if current := context.element_buffer_binding() {
+			if voidptr(current) == voidptr(value) {
+				context.set_element_buffer_binding(none)
+			}
+		}
 	}
 }
 

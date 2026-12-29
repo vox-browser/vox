@@ -262,12 +262,16 @@ mut:
 pub struct WebGLVertexArrayObject {
 pub mut:
 	object WebGLObject
+mut:
+	element_buffer ?&WebGLBuffer
 }
 
 @[heap]
 pub struct WebGLVertexArrayObjectOES {
 pub mut:
 	object WebGLObject
+mut:
+	element_buffer ?&WebGLBuffer
 }
 
 @[heap]

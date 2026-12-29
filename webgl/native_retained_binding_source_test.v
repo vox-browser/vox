@@ -55,7 +55,7 @@ fn test_source_indexed_binds_update_generic_retained_slots() {
 	}
 }
 
-fn test_source_vao_changes_leave_element_retained_slot_unchanged() {
+fn test_vao_changes_select_the_retained_element_buffer() {
 	for version in [WebGLVersion.webgl1, .webgl2] {
 		mut context := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
 		mut other := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
@@ -68,39 +68,41 @@ fn test_source_vao_changes_leave_element_retained_slot_unchanged() {
 		if version == .webgl2 {
 			mut array := context.create_vertex_array()
 			context.bind_vertex_array(array)
-			assert context.get_parameter(element_array_buffer_binding).buffer? == initial
+			assert context.get_parameter(element_array_buffer_binding).kind == .none
 			assert retained_binding_native_int(element_array_buffer_binding) == 0
 			context.bind_buffer(element_array_buffer, retained)
 			context.bind_vertex_array(none)
-			assert context.get_parameter(element_array_buffer_binding).buffer? == retained
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(initial)
 			assert retained_binding_native_int(element_array_buffer_binding) == int(initial.object.native_handle_)
 			// An unrelated pending driver error cannot block the source VAO slot write.
 			C.vox_gl_bind_buffer(0xbad, 0)
 			context.bind_vertex_array(array)
-			assert context.current_vertex_array_binding()? == &array.object
+			assert voidptr(context.current_vertex_array_binding()?) == voidptr(&array.object)
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(retained)
 			assert context.get_error() == invalid_enum
 			context.delete_vertex_array(array)
 			assert context.current_vertex_array_binding() == none
-			assert context.get_parameter(element_array_buffer_binding).buffer? == retained
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(initial)
 			assert retained_binding_native_int(element_array_buffer_binding) == int(initial.object.native_handle_)
 			other.native.make_current()
 			context.delete_vertex_array(array)
 		} else {
 			array := context.create_vertex_array_oes()
 			context.bind_vertex_array_oes(array)
-			assert context.get_parameter(element_array_buffer_binding).buffer? == initial
+			assert context.get_parameter(element_array_buffer_binding).kind == .none
 			assert retained_binding_native_int(element_array_buffer_binding) == 0
 			context.bind_buffer(element_array_buffer, retained)
 			context.bind_vertex_array_oes(none)
-			assert context.get_parameter(element_array_buffer_binding).buffer? == retained
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(initial)
 			assert retained_binding_native_int(element_array_buffer_binding) == int(initial.object.native_handle_)
 			C.vox_gl_bind_buffer(0xbad, 0)
 			context.bind_vertex_array_oes(array)
-			assert context.current_vertex_array_binding()? == &array.object
+			assert voidptr(context.current_vertex_array_binding()?) == voidptr(&array.object)
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(retained)
 			assert context.get_error() == invalid_enum
 			context.delete_vertex_array_oes(array)
 			assert context.current_vertex_array_binding() == none
-			assert context.get_parameter(element_array_buffer_binding).buffer? == retained
+			assert voidptr(context.get_parameter(element_array_buffer_binding).buffer?) == voidptr(initial)
 			assert retained_binding_native_int(element_array_buffer_binding) == int(initial.object.native_handle_)
 			other.native.make_current()
 			context.delete_vertex_array_oes(array)
