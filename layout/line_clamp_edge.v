@@ -3,12 +3,39 @@
 module layout
 
 import css
+import os
+
+const retain_line_clamp_walk = os.getenv('VOX_RETAIN_LINE_CLAMP_WALK') == '1'
+const trace_line_clamp_walk = os.getenv('VOX_TRACE_LINE_CLAMP_WALK') == '1'
+
+// try_get reads only this pass's pages. Without a clamp point or hidden
+// content no new clips can arise, but reused boxes may still need a reset.
+fn needs_line_clamp_commit(state &LayoutState) bool {
+	for page in state.used_values_store.pages {
+		if page == unsafe { nil } { continue }
+		for entry in page.entries {
+			if entry == unsafe { nil } { continue }
+			used := unsafe { &UsedValues(entry) }
+			rare := used.rare_ or { continue }
+			if rare.has_line_clamp_point_ || rare.is_invisible_for_line_clamp_
+				|| rare.clip_decided_by_parent_ != none {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Ladybird 715cb96bf184: commit the formatting context's clamp edge with
 // layout geometry. A float keeps its size; only the part before that edge
 // paints. Store the clip relative to the float's border box so retained paint
 // projection can move the whole context without rediscovering its ancestry.
 fn commit_line_clamp_edges(mut state LayoutState, root &Node) {
+	if !retain_line_clamp_walk && !needs_line_clamp_commit(state) {
+		if trace_line_clamp_walk { eprintln('Vox line clamp walk skipped') }
+		return
+	}
+	if trace_line_clamp_walk { eprintln('Vox line clamp walk required') }
 	commit_line_clamp_edges_in_subtree(mut state, root, none)
 }
 
