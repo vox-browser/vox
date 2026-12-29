@@ -8,7 +8,7 @@ fn framebuffer_source_native_int(pname GLenum) int {
 	return result
 }
 
-fn test_source_framebuffer_renderbuffer_binds_write_slots_after_driver_errors() {
+fn test_framebuffer_validates_target_before_changing_binding() {
 	for version in [WebGLVersion.webgl1, .webgl2] {
 		mut context := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
 		mut other := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
@@ -20,7 +20,7 @@ fn test_source_framebuffer_renderbuffer_binds_write_slots_after_driver_errors() 
 		replacement_renderbuffer := context.create_renderbuffer()
 		context.bind_framebuffer(framebuffer, original)
 		context.bind_framebuffer(0xbad, replacement)
-		assert context.get_parameter(framebuffer_binding).framebuffer? == replacement
+		assert context.get_parameter(framebuffer_binding).framebuffer? == original
 		assert framebuffer_source_native_int(framebuffer_binding) == int(original.object.native_handle_)
 		assert context.get_error() == invalid_enum
 		context.bind_renderbuffer(renderbuffer, original_renderbuffer)
@@ -29,7 +29,7 @@ fn test_source_framebuffer_renderbuffer_binds_write_slots_after_driver_errors() 
 		assert framebuffer_source_native_int(renderbuffer_binding) == int(original_renderbuffer.object.native_handle_)
 		assert context.get_error() == invalid_enum
 		context.bind_framebuffer(0xbad, none)
-		assert context.get_parameter(framebuffer_binding).kind == .none
+		assert context.get_parameter(framebuffer_binding).framebuffer? == original
 		assert framebuffer_source_native_int(framebuffer_binding) == int(original.object.native_handle_)
 		assert context.get_error() == invalid_enum
 		context.bind_renderbuffer(0xbad, none)
@@ -68,19 +68,43 @@ fn test_source_framebuffer_renderbuffer_binds_write_slots_after_driver_errors() 
 	}
 }
 
-fn test_source_read_framebuffer_bind_updates_the_single_retained_slot() {
+fn test_read_and_draw_framebuffer_bindings_and_attachments_are_independent() {
 	mut context := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
 	drawing := context.create_framebuffer()
 	reading := context.create_framebuffer()
+	texture := context.create_texture()
+	context.bind_texture(texture_2d, texture)
 	context.bind_framebuffer(framebuffer, drawing)
+	assert context.get_parameter(read_framebuffer_binding).framebuffer? == drawing
 	context.bind_framebuffer(read_framebuffer, reading)
-	assert context.get_parameter(framebuffer_binding).framebuffer? == reading
-	assert framebuffer_source_native_int(framebuffer_binding) == int(drawing.object.native_handle_)
-	assert framebuffer_source_native_int(0x8caa) == int(reading.object.native_handle_)
+	assert context.get_parameter(framebuffer_binding).framebuffer? == drawing
+	assert context.get_parameter(read_framebuffer_binding).framebuffer? == reading
+	assert framebuffer_source_native_int(draw_framebuffer_binding) == int(drawing.object.native_handle_)
+	assert framebuffer_source_native_int(read_framebuffer_binding) == int(reading.object.native_handle_)
+	context.framebuffer_texture2d(read_framebuffer, color_attachment0, texture_2d, texture, 0)
+	assert context.get_framebuffer_attachment_parameter(read_framebuffer, color_attachment0,
+		framebuffer_attachment_object_name).texture? == texture
+	assert context.get_framebuffer_attachment_parameter(draw_framebuffer, color_attachment0,
+		framebuffer_attachment_object_type).integer == 0
+	context.bind_framebuffer(draw_framebuffer, none)
+	assert context.get_parameter(draw_framebuffer_binding).kind == .none
+	assert context.get_parameter(read_framebuffer_binding).framebuffer? == reading
 	assert context.get_error() == no_error
+	context.framebuffer_texture2d(draw_framebuffer, color_attachment0, texture_2d, texture, 0)
+	assert context.get_error() == invalid_operation
+	context.bind_framebuffer(draw_framebuffer, drawing)
 	context.delete_framebuffer(reading)
-	assert context.get_parameter(framebuffer_binding).kind == .none
+	assert context.get_parameter(framebuffer_binding).framebuffer? == drawing
+	assert context.get_parameter(read_framebuffer_binding).kind == .none
 	assert framebuffer_source_native_int(framebuffer_binding) == int(drawing.object.native_handle_)
-	assert framebuffer_source_native_int(0x8caa) == 0
+	assert framebuffer_source_native_int(read_framebuffer_binding) == 0
 	assert context.get_error() == no_error
+}
+
+fn test_webgl1_rejects_separate_framebuffer_bindings() {
+	mut context := WebGLRenderingContext.new(.webgl1, WebGLContextAttributes{}, [])
+	context.bind_framebuffer(read_framebuffer, none)
+	assert context.get_error() == invalid_enum
+	assert context.get_parameter(read_framebuffer_binding).kind == .none
+	assert context.get_error() == invalid_enum
 }

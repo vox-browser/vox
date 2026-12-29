@@ -232,10 +232,27 @@ pub fn (mut context WebGLRenderingContext) bind_framebuffer(target GLenum, frame
 	} else {
 		GLuint(0)
 	}
+	if !is_valid_framebuffer_binding_target(context.version, target) {
+		context.set_error(invalid_enum)
+		return
+	}
 	context.command('bind_framebuffer', target, handle)
 	C.vox_gl_bind_framebuffer(target, if value := framebuffer_object { value.object.native_handle_ } else { context.native.default_framebuffer() })
-	context.bound_framebuffer = handle
-	context.bound_framebuffer_object = framebuffer_object
+	// FRAMEBUFFER selects both bindings. Its query aliases DRAW_FRAMEBUFFER_BINDING.
+	if target != read_framebuffer {
+		context.bound_framebuffer = handle
+		context.bound_framebuffer_object = framebuffer_object
+	}
+	if context.version == .webgl2 && target != draw_framebuffer {
+		context.bound_read_framebuffer_object = framebuffer_object
+	}
+}
+
+fn (context &WebGLRenderingContext) framebuffer_binding_at(target GLenum) ?&WebGLFramebuffer {
+	if target == read_framebuffer {
+		return context.bound_read_framebuffer_object
+	}
+	return context.bound_framebuffer_object
 }
 
 pub fn (mut context WebGLRenderingContext) bind_renderbuffer(target GLenum, renderbuffer_object ?&WebGLRenderbuffer) {
@@ -340,6 +357,11 @@ pub fn (mut context WebGLRenderingContext) delete_framebuffer(object ?&WebGLFram
 		context.framebuffers.delete(handle)
 		context.command('delete_framebuffer', handle)
 		C.vox_gl_delete_object(1, value.object.native_handle_)
+		if bound := context.bound_read_framebuffer_object {
+			if voidptr(bound) == voidptr(value) {
+				context.bound_read_framebuffer_object = none
+			}
+		}
 		if bound := context.bound_framebuffer_object {
 			if voidptr(bound) == voidptr(value) {
 				context.bound_framebuffer = 0
@@ -474,7 +496,7 @@ pub fn (mut context WebGLRenderingContext) framebuffer_renderbuffer(target GLenu
 		context.set_error(invalid_enum)
 		return
 	}
-	framebuffer_object := context.bound_framebuffer_object or {
+	framebuffer_object := context.framebuffer_binding_at(target) or {
 		context.set_error(invalid_operation)
 		return
 	}
@@ -505,7 +527,7 @@ pub fn (mut context WebGLRenderingContext) framebuffer_texture2d(target GLenum, 
 		context.set_error(invalid_value)
 		return
 	}
-	framebuffer_object := context.bound_framebuffer_object or {
+	framebuffer_object := context.framebuffer_binding_at(target) or {
 		context.set_error(invalid_operation)
 		return
 	}
@@ -530,17 +552,12 @@ pub fn (mut context WebGLRenderingContext) get_framebuffer_attachment_parameter(
 		context.set_error(invalid_enum)
 		return WebGLParameterValue{}
 	}
-	if context.bound_framebuffer == 0 {
+	framebuffer_object := context.framebuffer_binding_at(target) or {
 		context.set_error(invalid_operation)
 		return WebGLParameterValue{}
 	}
 	if !is_valid_framebuffer_attachment(context.version, context.extension_enabled('WEBGL_draw_buffers'), attachment) {
 		context.set_error(invalid_enum)
-		return WebGLParameterValue{}
-	}
-
-	framebuffer_object := context.bound_framebuffer_object or {
-		context.set_error(invalid_operation)
 		return WebGLParameterValue{}
 	}
 	framebuffer_attachment := framebuffer_object.attachment(attachment) or {
@@ -677,6 +694,14 @@ pub fn (mut context WebGLRenderingContext) get_buffer_parameter(target GLenum, p
 }
 
 pub fn (mut context WebGLRenderingContext) get_parameter(pname GLenum) WebGLParameterValue {
+	if pname == read_framebuffer_binding {
+		if context.version != .webgl2 {
+			context.set_error(invalid_enum)
+			return WebGLParameterValue{}
+		}
+		reading := context.bound_read_framebuffer_object or { return WebGLParameterValue{} }
+		return WebGLParameterValue{ kind: .object, object: reading.object.handle_, framebuffer: reading }
+	}
 	if (pname == fragment_shader_derivative_hint && context.version != .webgl2 && !context.extension_enabled('OES_standard_derivatives'))
 		|| (pname == GLenum(0x8cdf) && context.version != .webgl2 && !context.extension_enabled('WEBGL_draw_buffers'))
 		|| (pname == GLenum(0x8824) && context.version != .webgl2)
