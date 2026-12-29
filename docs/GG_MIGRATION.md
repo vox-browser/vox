@@ -1,5 +1,35 @@
 # Migrating from Skia to vlib/gg
 
+## Constant source-over masks on the CPU
+
+Commit `3a0af0c9e` blends constant high-precision source-over masks by row.
+The mask, blitter, box-shadow, inner-shadow and glyph-mask tests passed
+with and without `-prod`. Seven alternating pairs on a 512×256 mask
+produced identical bytes. Median thread instructions fell from 61,082,728
+to 14,387,551 against the previous per-pixel loop.
+
+We repeated the [local page measurement](upstream-sync/2026-11-26_12-29.md#instruction-diagnostic)
+on two 33-unit parallel production builds. Seven fresh launches per
+build captured identical documents at 800×600 with a one-second settle.
+All browser and measurement exits were zero. Observed process-tree
+instructions from launch through capture and exit were lower bounds.
+
+| Build | Executable SHA-256 | Median instructions |
+| --- | --- | ---: |
+| `0609678ea` | `67e5a590d3dbacc5b329b77206c8c271f8d1790e661cd3447038ed5a4a526f6f` | 1,858,635,913 |
+| `3a0af0c9e` | `73deb46534838cae1cb8bc3f3daf85be6fdcae1857eb66234f0b5bb1ff407ee8` | 1,674,883,451 |
+
+The fixture and native libraries were unchanged. Runs were grouped by
+build under variable host load. The 9.9% difference describes this page
+capture only. It does not measure scrolling or isolate the mask routine.
+The control profile showed mask blending in box shadows. Sampling the
+candidate missed that short interval, so direct attribution remains open.
+
+All five [December reftests](upstream-sync/2026-11-26_12-29.md#focused-pixel-checks)
+were exact on the optimized build. All 11 standard document PNGs matched
+the control byte for byte. Both standard runs exited 1 with the same
+upstream differences in inline-node, ordered-list and text-decorations.
+
 ## Packed alpha mask texture uploads
 
 The GG alpha mask upload expands each coverage byte with a single
