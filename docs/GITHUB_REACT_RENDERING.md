@@ -9054,3 +9054,73 @@ driver 0). The smoke suite passed 8/11 (guard and driver 1) with the same
 inline-node, ordered-list and text-decorations failures. Local receipt
 `docs/performance/github-libjs-20261229-1531.json` retains commands,
 pins and trial records.
+
+### Pseudo-element custom property cleanup (2026-12-29)
+
+Failed pseudo creation already clears custom properties in
+`compute_style_impl`. Commit `c48643e10` skips the duplicate clear in
+recomputation while preserving cleanup on candidate misses. The new
+regression toggles both paths twice. V 0.5.3 b8ab354 passed
+`pseudo_recompute_inventory` under default GC and `-gc none` and
+`generated_pseudo_content_candidates` under default GC. Used guarded
+`v -memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+with the repository module path and guarded 3 GiB runtime checks with
+`VOX_SINGLE_PSEUDO_CLEAR=1` and `=0`. All exited zero.
+
+Production receipt at that head recorded a dirty checkout, input hash
+`b51e5fda1a140e2f`, 33 parallel C units and executable `0c1bf36cc22a71b2`.
+Native dependencies, Brave, references and replay hashes match the
+preceding declaration-order trial. Same fresh private profiles and HTTP
+caches, retained OS caches, scripts on, 1024 × 768 at 1× with one second
+to settle. Separate diagnostics counted 11,949 skips and zero in control.
+
+Used `tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_SINGLE_PSEUDO_CLEAR=0`.
+
+| Setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 5567, 5375, 5774, 7536, 7036, 5732, 5353 | 28288115239, 28379190347, 28222836017, 29464261208, 28634173978, 28317396376, 28345394268 | 5191, 5195, 4883, 5007, 5361, 4520, 4465 |
+| control | 6202, 6113, 5723, 6740, 5530, 6204, 6002 | 29855955685, 28649440187, 27974650793, 28528132607, 28394521162, 28453072060, 29646986927 | 5587, 5535, 5112, 5114, 5413, 4833, 5084 |
+
+LibJS generations 1206 and 1200 showed no JSC context or native hits.
+The default won four pairs with median 5732 ms versus 6113 ms, process
+CPU 5007 versus 5114 ms and observed instructions 28,345,394,268 versus
+28,528,132,607. All 14 PNGs matched. Load ranged from 100 to 163 on
+18 CPUs. Keeping the redundant cleanup out of the default path is
+reasonable, though these trials cannot isolate a page speedup.
+
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7 --timeout 180`
+measured fresh launch through PNG with startup and window setup, including
+audit and teardown on Vox and ending at CDP delivery before audit and
+teardown on Brave. Process-tree instruction samples are lower bounds for
+both engines and exclude GPU and external services.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 5907, 5821, 5602, 6566, 6317, 6049, 5934 | 27836356157, 27896619218, 28720988884, 27891885848, 28210410194, 27974953935, 27741379370 | 1, 0, 1, 1, 1, 0, 1 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 4115, 4318, 18571, 5550, 8495, 12008, 4544 | 19653438524, 19153077612, 20695534057, 19618533956, 19596535097, 20596727032, 19936212615 | 3, 1, 1, 1, 2, 2, 3 | 0, 0, 0, 0, 0, 0, 0 |
+
+Vox won three pairs. Median capture took 5934 ms against Brave's
+5550 ms, with 27,896,619,218 versus 19,653,438,524 median observed
+instructions. Highest Vox over lowest Brave was 1.596 for time and
+1.500 for observed instructions. Load ranged from 81 to 152. All 14
+content audits passed and all processes exited cleanly. The seven Vox
+audits confirmed LibJS execution without JSC. The comparison exited 1
+because both pixel references failed and Vox was slower. Other drivers
+and the enclosing memory guard exited zero.
+
+Vox differed by 67,316 pixels from its reference and Brave by
+76,880–76,889. In pair zero the directory top border moved from y=310
+in the Vox reference to y=309, matching the Brave reference. Across
+the entire width from y=237 through 767 Vox matched the archived Brave
+RGB pixels exactly. The remaining 4,544 differences against that other
+reference were all above y=237. Current Brave's table separators at
+x=200 and y=309, 362, 403 and 444 were RGB (210,217,223) against the
+archived (209,217,224). These diagnostic comparisons leave both gates
+unchanged.
+
+Live GitHub had LibJS generation 1069, 75 modules, five native cache
+hits, no JSC context, zero reported errors, 36 rows, 54 commit links,
+README and latest commit. All ten SVG checks passed (driver and guard
+0). Smoke passed 8/11 (driver and guard 1), retaining the inline-node,
+ordered-list and text-decorations failures. Local evidence is in
+`docs/performance/github-libjs-20261229-1602.json`.
