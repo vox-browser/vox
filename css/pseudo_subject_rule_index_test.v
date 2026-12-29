@@ -240,3 +240,25 @@ fn test_direct_pseudo_bucket_is_specific_to_abstract_target_and_rebuilt_after_re
 	updated := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing remaining rule') }
 	assert !updated.has_indexed_candidate_rule_for_pseudo_element(before, .before)
 }
+
+fn test_direct_pseudo_ancestry_requires_a_single_compound_in_the_direct_bucket() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	add_document_author_style_sheet(document, '.parent *::before {color:red} .item::after {color:blue} *::before {color:green}')
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	if disable_pseudo_subject_rule_index { return }
+	cache := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing rules') }
+	assert cache.pseudo_subject_index_ != unsafe { nil }
+	bits := cache.pseudo_subject_index_.ancestor_free_types
+	assert (bits & pseudo_candidate_type_bit(.before) != 0) == skip_proven_pseudo_ancestry
+	assert bits & pseudo_candidate_type_bit(.after) == 0
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[0]
+	sheet.delete_rule(2)!
+	scope.build_rule_cache_if_needed()
+	updated := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing rules') }
+	assert updated.pseudo_subject_index_ != unsafe { nil }
+	assert updated.pseudo_subject_index_.ancestor_free_types & pseudo_candidate_type_bit(.before) == 0
+}

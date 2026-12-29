@@ -14,6 +14,8 @@ const use_sparse_pseudo_subject_index = os.getenv('VOX_USE_SPARSE_PSEUDO_SUBJECT
 const retain_pseudo_candidate_type_queries = os.getenv('VOX_RETAIN_PSEUDO_CANDIDATE_TYPE_QUERIES') == '1'
 const pseudo_candidate_type_diagnostics = os.getenv('VOX_PSEUDO_CANDIDATE_TYPE_DIAGNOSTICS') == '1'
 const direct_pseudo_bucket_bits = os.getenv('VOX_DIRECT_PSEUDO_BUCKET_BITS') != '0'
+const skip_proven_pseudo_ancestry = os.getenv('VOX_SKIP_PROVEN_PSEUDO_ANCESTRY') != '0'
+const trace_proven_pseudo_ancestry = os.getenv('VOX_TRACE_PROVEN_PSEUDO_ANCESTRY') == '1'
 const trace_pseudo_bucket_bits = os.getenv('VOX_TRACE_PSEUDO_BUCKET_BITS') == '1'
 const pseudo_subject_type_count = int(PseudoElement.unknown) + 1
 
@@ -33,6 +35,9 @@ mut:
 	// A nonempty bucket keyed by the pseudo itself is visited for every
 	// originating element. This says nothing about the final selector match.
 	direct_types u64
+	// A rule in the direct bucket with no ancestor compound always
+	// survives the ancestor filter. Full selector matching still applies.
+	ancestor_free_types u64
 }
 
 @[inline]
@@ -107,6 +112,15 @@ fn (mut cache RuleCache) index_pseudo_subject_target(rule &MatchingRule,
 	index.fold_id_and_class_name_case = cache.fold_id_and_class_name_case
 	index.add_rule(rule, pseudo_element, contains_root)
 	bit := pseudo_candidate_type_bit(target)
+	if skip_proven_pseudo_ancestry && cache.pseudo_subject_index_.ancestor_free_types & bit == 0
+		&& style_scope_selector_targets_pseudo_element(rule.selector, target)
+		&& rule.selector.compound_selectors().len == 1 {
+		if bucket := index.rules_by_pseudo_element[target] {
+			if bucket.len > 0 && voidptr(bucket.last()) == voidptr(rule) {
+				cache.pseudo_subject_index_.ancestor_free_types |= bit
+			}
+		}
+	}
 	if direct_pseudo_bucket_bits && cache.pseudo_subject_index_.direct_types & bit == 0 {
 		if bucket := index.rules_by_pseudo_element[target] {
 			if rule_cache_bucket_has_pseudo_element(bucket, target) {
@@ -236,7 +250,13 @@ fn (rules &PseudoCandidateRules) has_candidate(element dom.AbstractElement, pseu
 			.before, .after { !retain_generated_ancestor_walk }
 			else { false }
 		}
-		if !filter || cache.pseudo_ancestors_possible(element, pseudo, computer) {
+		if !filter { return true }
+		subjects := cache.pseudo_subject_index_
+		if subjects != unsafe { nil } && subjects.ancestor_free_types & bit != 0 {
+			if trace_proven_pseudo_ancestry { eprintln('VOX_ANCESTOR_FREE ${pseudo}') }
+			return true
+		}
+		if cache.pseudo_ancestors_possible(element, pseudo, computer) {
 			return true
 		}
 	}
