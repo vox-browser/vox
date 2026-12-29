@@ -62,12 +62,13 @@ fn (mut heads CascadedPropertyHeads) remove_active(id PropertyID) {
 
 // A snapshot contains each live ID once, in active order. Reserve all
 // slots together and leave retained empty keys outside the snapshot alone.
-fn (mut heads CascadedPropertyHeads) restore_active(snapshot []CascadeReuseHead) {
+fn (mut heads CascadedPropertyHeads) restore_active(snapshot []CascadeReuseHead, mut presence []u8, from_heads bool) {
 	assert heads.active.len == 0
 	// Every new slot is initialized below before the vector is read.
 	unsafe { heads.active.grow_len(snapshot.len) }
 	for i, head in snapshot {
 		heads.active[i] = head.id
+		if from_heads { presence[int(head.id)] = 1 }
 		heads.positions[int(head.id)] = i16(i + 1)
 		heads.heads[int(head.id)] = head.index + 1
 	}

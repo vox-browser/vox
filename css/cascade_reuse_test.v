@@ -215,7 +215,10 @@ fn test_replay_restores_head_order_positions_and_retained_empty_keys() {
 	}
 	removed := unsafe { PropertyID(3) }
 	source.revert_property(removed, .no, .author)
-	snapshot := snapshot_cascade(source, [], false)
+	reference := snapshot_cascade(source, [], false)
+	snapshot := snapshot_cascade_impl(source, [], false, true)
+	assert snapshot.present.len == 0
+	assert reference.present.len == 128
 	lease.finish()
 	for round in 0 .. 2 {
 		mut current := computer.acquire_cascade_scratch()
@@ -224,6 +227,9 @@ fn test_replay_restores_head_order_positions_and_retained_empty_keys() {
 		replay_cascade(mut properties, snapshot)
 		assert properties.entry_heads_.active.data == buffer
 		assert properties.entry_heads_.active.len == 128
+		for index, bit in properties.contained_properties_cache_ {
+			assert (bit != 0) == (u16(index) in reference.present)
+		}
 		assert properties.entry_heads_.contains(removed)
 		assert properties.entry_heads_.get(removed) == -1
 		for i, head in snapshot.heads {

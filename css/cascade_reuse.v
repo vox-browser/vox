@@ -22,6 +22,8 @@ const allocate_cascade_reuse_keys = os.getenv('VOX_ALLOCATE_CASCADE_REUSE_KEYS')
 const copy_cached_cascade_entries = os.getenv('VOX_COPY_CACHED_CASCADE_ENTRIES') == '1'
 const scalar_cascade_scratch = os.getenv('VOX_SCALAR_CASCADE_SCRATCH') == '1'
 const trace_cascade_scratch = os.getenv('VOX_TRACE_CASCADE_SCRATCH') == '1'
+const scan_cascade_presence = os.getenv('VOX_SCAN_CASCADE_PRESENCE') == '1'
+const trace_cascade_presence = os.getenv('VOX_TRACE_CASCADE_PRESENCE') == '1'
 const cascade_reuse_limit = 4096
 
 struct CascadeReuseHead {
@@ -37,6 +39,7 @@ struct CascadeReuseEntry {
 	entry_count int
 	free_index  int
 	present     []u16
+	presence_from_heads bool
 	uses_var    bool
 }
 
@@ -199,7 +202,7 @@ fn (s &StyleComputer) compute_cascaded_values_reusing(mut cascaded_properties Ca
 	mut index_arena := s.computed_property_page_index_arena()
 	allocation := index_arena.enter()
 	defer { index_arena.leave(allocation) }
-	cache.entries[hash] = snapshot_cascade(cascaded_properties, key, uses_var)
+	cache.entries[hash] = snapshot_cascade_impl(cascaded_properties, key, uses_var, !scan_cascade_presence)
 }
 
 // Called by resolve_cascade_declaration_value() for each substitution.
@@ -212,6 +215,13 @@ fn note_cascade_substitution(abstract_element dom.AbstractElement, unresolved Un
 }
 
 fn snapshot_cascade(cascaded &CascadedProperties, key []u64, uses_var bool) &CascadeReuseEntry {
+	return snapshot_cascade_impl(cascaded, key, uses_var, false)
+}
+
+// Only the freshly computed cascade has a guaranteed one-to-one mapping
+// between live heads and presence flags. Other callers can edit the public
+// bitmap independently, so preserve its contents for general snapshots.
+fn snapshot_cascade_impl(cascaded &CascadedProperties, key []u64, uses_var bool, from_heads bool) &CascadeReuseEntry {
 	mut heads := []CascadeReuseHead{cap: cascaded.entry_heads_.active.len}
 	for id in cascaded.entry_heads_.active {
 		heads << CascadeReuseHead{id: id, index: cascaded.entry_heads_.get(id)}
@@ -223,8 +233,12 @@ fn snapshot_cascade(cascaded &CascadedProperties, key []u64, uses_var bool) &Cas
 		chunks << &CascadedPropertiesEntryChunk{nodes: source.nodes}
 	}
 	mut present := []u16{}
-	for index, bit in cascaded.contained_properties_cache_ {
-		if bit != 0 { present << u16(index) }
+	if !from_heads {
+		for index, bit in cascaded.contained_properties_cache_ {
+			if bit != 0 { present << u16(index) }
+		}
+	} else if trace_cascade_presence {
+		eprintln('Vox cascade presence from heads=${heads.len}')
 	}
 	return &CascadeReuseEntry{
 		key: key.clone()
@@ -233,6 +247,7 @@ fn snapshot_cascade(cascaded &CascadedProperties, key []u64, uses_var bool) &Cas
 		entry_count: cascaded.allocated_entry_count_
 		free_index: cascaded.free_entry_index_
 		present: present
+		presence_from_heads: from_heads
 		uses_var: uses_var
 	}
 }
@@ -249,11 +264,12 @@ fn replay_cascade(mut cascaded CascadedProperties, entry &CascadeReuseEntry) {
 		cascaded.contained_properties_cache_[int(index)] = 1
 	}
 	if bulk {
-		cascaded.entry_heads_.restore_active(entry.heads)
+		cascaded.entry_heads_.restore_active(entry.heads, mut cascaded.contained_properties_cache_, entry.presence_from_heads)
 		if trace_cascade_scratch { eprintln('Vox restored cascade heads=${entry.heads.len}') }
 	} else {
 		for head in entry.heads {
 			cascaded.entry_heads_.set(head.id, head.index)
+			if entry.presence_from_heads { cascaded.contained_properties_cache_[int(head.id)] = 1 }
 		}
 	}
 	if entered { cascaded.scratch_arena_.leave(arena_entry) }
