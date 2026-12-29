@@ -612,6 +612,15 @@ fn test_html_fragment_serialization_node_kinds_and_raw_text() {
 	assert (div.outer_html() or { panic('${err}') }) == '<div title="a&amp;&quot;b"><!--marker--><script>if (a < b && c > d) {}</script></div>'
 }
 
+fn test_generic_html_end_tag_does_not_close_mathml_integration_point() {
+	document := parse_document('<math><mi><hsm>x</mi><mn id="inner">1</mn><span id="next">2')
+	inner := document.get_element_by_id('inner') or { panic('missing mn') }
+	assert inner.is_html_element()
+	assert (inner.parent_element() or { panic('missing parent') }).local_name() == 'hsm'
+	next := document.get_element_by_id('next') or { panic('missing span') }
+	assert (next.parent_element() or { panic('missing parent') }).local_name() == 'hsm'
+}
+
 fn test_cdata_sections_are_text_only_in_foreign_content() {
 	document := parse_document('<svg><![CDATA[foo]]></svg><math><![CDATA[a<b]]></math><div><![CDATA[x]]></div>')
 	body := document.body() or { panic('missing body') }

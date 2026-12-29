@@ -925,7 +925,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 fn (mut p HTMLParser) in_body_any_other_end_tag(token &HTMLToken) {
 	for i := p.stack_of_open_elements.elements.len - 1; i >= 0; i-- {
 		node := p.stack_of_open_elements.elements[i]
-		if node.local_name() == token.tag_name {
+		if node.local_name() == token.tag_name && node.is_html_element() {
 			p.generate_implied_end_tags(token.tag_name)
 			for {
 				cn := p.current_node() or { break }
