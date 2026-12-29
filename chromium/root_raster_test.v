@@ -58,3 +58,31 @@ fn test_root_raster_scales_scrollable_overflow_once_at_device_density() {
 		assert storage.grids[0].rows == 6
 	}
 }
+
+fn test_root_raster_ignores_only_unpainted_horizontal_overflow() {
+	// Chromium 157 at 800x600. A split at x=415 changes the filter's
+	// sampling footprint only when the overflow contains actual paint.
+	mut plan := layout.ChromiumRasterLayerPlan{}
+	mut storage := ChromiumMSAAStorage{}
+	for extra in ['', '<b style="position:absolute;left:870px;top:24px;width:20px;height:20px;background:red"></b>',
+		'<section style="width:1500px;height:1px;background:red"></section>'] {
+		mut document := html.parse_document('<!doctype html><style>body{width:1600px;margin:0;background:#fea}
+			div{position:absolute;left:369px;top:199px;width:63px;height:52px;background:blue;
+			filter:blur(7.359375px) drop-shadow(5px -4px 2px black)}</style><div></div>${extra}')
+		defer { document.finalize() }
+		document.set_font_rendering_policy(.chromium)
+		_ = layout.layout_document_typed_in_viewport(document, 800, 600)
+		list := document.record_display_list() or { panic('missing paint') }
+		commands := layout.display_list_commands(list)
+		extent := chromium_root_raster_extent(document) or { panic('missing root scrolling bounds') }
+		assert extent.width == 1600
+		layout.update_chromium_raster_layer_plan_for_viewport(document, commands, 1,
+			layout.LayoutRect{0, 0, 800, 600}, mut plan)
+		storage.update_for_device_viewport(commands, plan, 800, 600, 800, 600, 0, 1, extent)
+		expected_width := if extra == '' { 832 } else { 416 }
+		expected_columns := if extra == '' { 1 } else { 4 }
+		assert storage.grids[0].tile_width == expected_width, extra
+		assert storage.grids[0].columns == expected_columns, extra
+		assert storage.grids[0].rows == 3
+	}
+}

@@ -517,7 +517,13 @@ fn (mut storage ChromiumMSAAStorage) update_for_device_viewport(commands []layou
 			storage.tiles[index] << storage.legacy_tiles
 		} else {
 			root_bounds := root_extent or { layer.bounds }
-			content_width := if root { math.max(f64(viewport_width), root_bounds.x + root_bounds.width) } else { layer.bounds.width }
+			content_width := if !root {
+				layer.bounds.width
+			} else if plan.empty_horizontal_overflow {
+				f64(viewport_width)
+			} else {
+				math.max(f64(viewport_width), root_bounds.x + root_bounds.width)
+			}
 			content_height := if root { math.max(f64(viewport_height), root_bounds.y + root_bounds.height) } else { layer.bounds.height }
 			update_chromium_raster_grid(selected, device_viewport_width, device_viewport_height, content_width, content_height,
 				if root { 0.0 } else { math.floor(layer.bounds.x * scale) / scale },

@@ -54,6 +54,9 @@ pub mut:
 	device_scale f64 = 1
 	has_paint_metadata bool
 	has_picture_clip_metadata bool
+	// A flat canvas fill can cover otherwise empty horizontal scroll space.
+	// Keep its full bounds for layer merging, but tile only the recorded picture.
+	empty_horizontal_overflow bool
 mut:
 	// Keep inactive slots too: their command vectors are reused if layers return.
 	layer_storage []ChromiumRasterLayer
@@ -550,6 +553,7 @@ fn update_chromium_raster_layer_plan_with_cull(document &dom.Document, commands 
 	plan.device_scale = device_scale
 	plan.has_paint_metadata = false
 	plan.has_picture_clip_metadata = false
+	plan.empty_horizontal_overflow = false
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut result := document_layout_result(document) or {
@@ -660,6 +664,12 @@ fn update_chromium_raster_layer_plan_with_cull(document &dom.Document, commands 
 	bounds_ready := cpuraster.join_background_raster_range(bounds_ticket)
 	mut worker_bounds_used := 0
 	mut recorded_bounds_used := 0
+	viewport_width := plan.paint_cull_viewport_size[0]
+	// Absolutely positioned children can leave a zero-height scrolling
+	// extent. The cull rectangle's union with the viewport loses that width.
+	overflow := result.paint_tree.scrollable_overflow or { LayoutRect{} }
+	mut empty_overflow := cull != none && viewport_width > 0 && overflow.x == 0
+		&& overflow.width > viewport_width && document.layout_coordinate_scale() == 1
 	mut index := 0
 	for index < commands.len {
 		first := index
@@ -849,6 +859,14 @@ fn update_chromium_raster_layer_plan_with_cull(document &dom.Document, commands 
 			} else {
 				command_bounds = chromium_raster_chunk_bounds_with_root_scroll(box, command, root_scroll_y)
 			}
+			// Only the solid canvas color can be supplied outside the
+			// recording. A gradient or a distant painted box needs tiles.
+			if empty_overflow && command.scrollbar_axis == ''
+				&& command_bounds.x + command_bounds.width > viewport_width
+				&& !(command.kind == 'fill_rect' && command.paint_phase == .background
+				&& box.canvas().paints_canvas_background) {
+				empty_overflow = false
+			}
 			bounds = chromium_layer_bounds_union(bounds, command_bounds)
 			recorded_bounds = chromium_layer_bounds_union(recorded_bounds, command_bounds)
 			// A fixed container establishes its compositor layer even when only
@@ -894,6 +912,7 @@ fn update_chromium_raster_layer_plan_with_cull(document &dom.Document, commands 
 		chromium_layerize_chunks_into(scratch.chunks, commands.len, device_scale, mut plan, mut scratch.layer_states)
 	}
 	layerize_stage.finish()
+	plan.empty_horizontal_overflow = empty_overflow
 	for layer_index, state in scratch.layer_states {
 		if state.legacy_effect && state.atomic_opacity && state.fixed_to_viewport {
 			if origin := scratch.fixed_bounds[state.fixed_raster_owner] {
