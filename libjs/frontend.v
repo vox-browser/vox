@@ -113,3 +113,12 @@ pub fn (source &ParsedSource) dump_ast() !string {
 	}
 	return dump_program_to_string(&source.program, &source.function_table)
 }
+
+// Scope diagnostics retain Vox's resolution information separately from the
+// syntax-only identifier output of Ladybird's --dump-ast.
+fn (source &ParsedSource) dump_ast_with_bindings() !string {
+	if source.has_errors() {
+		return error('Cannot dump a JavaScript program with syntax errors')
+	}
+	return dump_program(&source.program, &source.function_table, true)
+}

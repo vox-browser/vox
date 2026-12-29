@@ -27,6 +27,7 @@ struct DumpState {
 	is_last        bool
 	is_root        bool
 	use_color      bool
+	show_bindings  bool
 	output         ?&OutputCollector
 	function_table &FunctionTable = unsafe { nil }
 }
@@ -71,6 +72,7 @@ fn child_state(state DumpState, is_last bool) DumpState {
 		is_last:        is_last
 		is_root:        false
 		use_color:      state.use_color
+		show_bindings:  state.show_bindings
 		output:         state.output
 		function_table: state.function_table
 	}
@@ -344,10 +346,15 @@ fn dump_labeled_statement(label string, statement &Statement, is_last bool, stat
 // ============================================================================
 
 fn dump_program_to_string(program &Statement, function_table &FunctionTable) string {
+	return dump_program(program, function_table, false)
+}
+
+fn dump_program(program &Statement, function_table &FunctionTable, show_bindings bool) string {
 	mut oc := &OutputCollector{}
 	state := DumpState{
 		is_root:        true
 		use_color:      false
+		show_bindings:  show_bindings
 		output:         oc
 		function_table: unsafe { function_table }
 	}
@@ -931,6 +938,15 @@ fn dump_expression(expression &Expression, state DumpState) {
 fn dump_identifier(ident &Identifier, position Position, state DumpState) {
 	mut desc := color_node_name(state, 'Identifier')
 	desc += ' ' + color_string_utf16(state, ident.name)
+	if state.show_bindings {
+		desc += identifier_binding_description(ident, state)
+	}
+	desc += format_position(state, SourceRange{start: position})
+	print_node(state, desc)
+}
+
+fn identifier_binding_description(ident &Identifier, state DumpState) string {
+	mut desc := ''
 	if ident.is_local() {
 		kind_str := if ident.local_type == 1 { 'argument' } else { 'variable' }
 		desc += ' ' + color_local(state, kind_str, ident.local_index)
@@ -950,8 +966,7 @@ fn dump_identifier(ident &Identifier, position Position, state DumpState) {
 	if ident.is_inside_scope_with_eval {
 		desc += ' ' + color_flag(state, 'in-eval-scope')
 	}
-	desc += format_position(state, SourceRange{start: position})
-	print_node(state, desc)
+	return desc
 }
 
 // ============================================================================

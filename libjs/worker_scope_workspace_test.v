@@ -10,7 +10,7 @@ fn check_parser_scope_on_worker() bool {
 		return read() + local;
 	}', .module)
 	assert !parsed.has_errors()
-	ast_text := parsed.dump_ast() or { panic(err) }
+	ast_text := parsed.dump_ast_with_bindings() or { panic(err) }
 	assert ast_text.contains('Identifier "local" [variable:0] (let)')
 	assert !ast_text.contains('Identifier "captured" [variable:')
 	invalid := parse_source('export function invalid() { let x; let x; }', .module)

@@ -11,11 +11,11 @@ fn test_member_property_and_object_key_positions_use_their_own_tokens() {
 fn test_binding_pattern_names_and_aliases_keep_individual_positions() {
 	parsed := parse_source('let {first: a, second: b} = obj;\nlet [x, y] = arr;', .script)
 	ast_text := parsed.dump_ast()!
-	assert ast_text.contains('Identifier "first" [global] @1:6'), ast_text
-	assert ast_text.contains('Identifier "a" [global]'), ast_text
+	assert ast_text.contains('Identifier "first" @1:6'), ast_text
+	assert ast_text.contains('Identifier "a"'), ast_text
 	assert ast_text.contains('@1:13'), ast_text
-	assert ast_text.contains('Identifier "second" [global] @1:16'), ast_text
-	assert ast_text.contains('Identifier "b" [global]'), ast_text
+	assert ast_text.contains('Identifier "second" @1:16'), ast_text
+	assert ast_text.contains('Identifier "b"'), ast_text
 	assert ast_text.contains('@1:24'), ast_text
 	assert ast_text.split_into_lines().any(it.contains('Identifier "x"') && it.ends_with('@2:6')), ast_text
 	assert ast_text.split_into_lines().any(it.contains('Identifier "y"') && it.ends_with('@2:9')), ast_text

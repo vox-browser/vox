@@ -16,7 +16,7 @@ fn test_formal_parameter_metadata_preserves_indices_and_escaped_name_identity() 
 	parsed := parse_source(r'function f(α, {β}, [γ], \u{10400}, ...rest) {
 		return α + β + γ + 𐐀 + rest.length;
 	}', .script)
-	ast := parsed.dump_ast()!
+	ast := parsed.dump_ast_with_bindings()!
 	assert ast.contains('Identifier "α" [argument:0]'), ast
 	assert ast.contains('Identifier "𐐀" [argument:3]'), ast
 	assert ast.contains('Identifier "rest" [argument:4]'), ast
