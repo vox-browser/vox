@@ -504,7 +504,20 @@ fn resolve_calc_function(node CalcFunction, calculation_context CalculationConte
 		}
 		'log' {
 			base := if results.len == 2 { results[1].value } else { math.e }
-			return calc_number_result_consistent(math.log(results[0].value) / math.log(base), results[0].type_)
+			number := results[0].value
+			// CSS Values defines these results independently of the sign of ln(base).
+			value := if math.is_nan(number) || math.is_nan(base) || base <= 0 || base == 1 || number < 0 {
+				math.nan()
+			} else if number == 0 {
+				math.inf(-1)
+			} else if number == 1 {
+				0.0
+			} else if math.is_inf(number, 1) {
+				math.inf(1)
+			} else {
+				math.log(number) / math.log(base)
+			}
+			return calc_number_result_consistent(value, results[0].type_)
 		}
 		'mod' {
 			return calc_mod_or_rem(results[0], results[1], false)
