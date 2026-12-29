@@ -274,6 +274,10 @@ pub fn (mut transition ViewTransition) setup_view_transition() {
 	mut document := transition.document_
 	// Setup flushes callbacks left by an earlier transition before capture.
 	document.flush_the_update_callback_queue()
+	// A replaced transition's callback can skip this one during the flush.
+	if transition.phase == .done {
+		return
+	}
 	transition.capture_the_old_state() or {
 		transition.skip_the_view_transition(webidl.string_value('InvalidStateError: Failed to capture old state'))
 		return
@@ -632,8 +636,9 @@ fn (mut transition ViewTransition) settle_update_callback_rejected(reason webidl
 	mut done := transition.update_callback_done_promise
 	done.reject(reason)
 	if transition.phase != .done {
-		// This rejection is propagated to finished by the skip algorithm.
-		done.mark_as_handled()
+		// The callback failure also rejects ready. Avoid a duplicate report.
+		mut ready := transition.ready_promise
+		ready.mark_as_handled()
 		transition.skip_the_view_transition(reason)
 	}
 }

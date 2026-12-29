@@ -171,6 +171,8 @@ fn test_callback_rejection_and_snapshot_change_reject_transition() {
 	assert transition.update_callback_done_promise.is_rejected()
 	assert transition.update_callback_done_promise.is_handled
 	assert transition.ready_promise.is_rejected()
+	assert transition.ready_promise.is_handled
+	assert !transition.ready_promise.rejection_was_handled_after_settlement
 	assert transition.finished_promise.is_rejected()
 
 	mut second_document := &TransitionDocument{
@@ -184,6 +186,28 @@ fn test_callback_rejection_and_snapshot_change_reject_transition() {
 	second_document.run_next_dom_task()
 	assert second.phase == .done
 	assert second.ready_promise.is_rejected()
+	assert !second.ready_promise.is_handled
+}
+
+fn test_replaced_callback_can_skip_replacement_before_capture() {
+	mut document := &TransitionDocument{}
+	mut first := ViewTransition.create(document)
+	first.set_update_callback(fn [document] () !&webidl.Promise {
+		mut current := document.active_transition or { panic('missing replacement') }
+		current.skip_transition()
+		return resolved_update()
+	})
+	mut second := ViewTransition.create(document)
+	second.setup_view_transition()
+	assert second.phase == .done
+	assert second.initial_snapshot_width == none
+	assert !document.rendering_suppression
+	assert second.ready_promise.is_rejected()
+	assert second.update_callback_done_promise.state == .pending
+	document.drain_dom_tasks()
+	assert second.update_callback_done_promise.is_fulfilled()
+	assert second.finished_promise.is_fulfilled()
+	assert !document.rendering_suppression
 }
 
 fn test_pending_callback_resumes_at_explicit_promise_boundary() {
