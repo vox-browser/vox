@@ -124,6 +124,9 @@ fn test_document_abort_advances_readiness_around_popping_open_elements() {
 	target := unsafe { &dom.EventTarget(document) }
 	target.add_event_listener_without_options('readystatechange', dom.IDLEventListener.create(&dom.CallbackType{
 		handle_event: fn [observation, document, parser] (_ &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
+			assert document.active_parser() == none
+			mut owner := unsafe { &dom.Document(document) }
+			owner.abort()
 			mut observed := unsafe { &ParserAbortObservation(observation) }
 			observed.states << document.readiness()
 			observed.stack_empty << parser.stack_of_open_elements.is_empty()
@@ -134,6 +137,20 @@ fn test_document_abort_advances_readiness_around_popping_open_elements() {
 	assert parser.aborted
 	assert observation.states == [dom.DocumentReadyState.interactive, .complete]
 	assert observation.stack_empty == [false, true]
+}
+
+fn test_direct_parser_abort_removes_active_parser_but_allows_document_open() {
+	mut document := parser_stop_document()!
+	defer { document.finalize() }
+	document.open()!
+	mut parser := unsafe { &HTMLParser(document.parser.target) }
+	assert document.active_parser() != none
+	parser.abort()
+	assert document.active_parser() == none
+	assert document.readiness() == .loading
+	document.open()!
+	assert document.active_parser() != none
+	assert document.parser.target != voidptr(parser)
 }
 
 fn test_reopening_document_discards_open_elements_without_advancing_readiness() {

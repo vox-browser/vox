@@ -27,6 +27,11 @@ fn dom_html_parser_abort_callback(target voidptr, update_readiness bool) {
 	parser.abort_parser(update_readiness)
 }
 
+fn dom_html_parser_aborted_callback(target voidptr) bool {
+	parser := unsafe { &HTMLParser(target) }
+	return parser.aborted()
+}
+
 fn dom_html_parser_feed_callback(target voidptr, input string) {
 	mut parser := unsafe { &HTMLParser(target) }
 	parser.tokenizer.feed(input)
@@ -90,6 +95,7 @@ fn make_dom_html_parser_handle(parser &HTMLParser) &dom.HTMLParser {
 	return &dom.HTMLParser{
 		target: voidptr(parser)
 		abort_callback: dom_html_parser_abort_callback
+		aborted_callback: dom_html_parser_aborted_callback
 		feed_callback: dom_html_parser_feed_callback
 		run_callback: dom_html_parser_run_callback
 		script_nesting_level_callback: dom_html_parser_script_nesting_level_callback

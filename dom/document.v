@@ -2340,6 +2340,7 @@ pub struct HTMLParser {
 pub:
 	target                              voidptr = unsafe { nil }
 	abort_callback                      HTMLParserAbortCallback = unsafe { nil }
+	aborted_callback                    HTMLParserBoolCallback = unsafe { nil }
 	feed_callback                       HTMLParserFeedCallback = unsafe { nil }
 	run_callback                        HTMLParserRunCallback = unsafe { nil }
 	script_nesting_level_callback       HTMLParserNestingLevelCallback = unsafe { nil }
@@ -9288,7 +9289,7 @@ pub fn (mut d Document) open_document() !&Document {
 		}
 	}
 	// 11. Abort the active parser without advancing the old stream's readiness.
-	if d.parser != unsafe { nil } { d.parser.abort() }
+	if parser := d.active_parser() { parser.abort() }
 	d.reset_html_parser_stream()
 	// 12. Replace all with null (clear document).
 	document_node.replace_all(none)
@@ -10054,7 +10055,11 @@ pub fn (mut d Document) detach_parser() {
 
 // https://html.spec.whatwg.org/multipage/dom.html#active-parser
 pub fn (d &Document) active_parser() ?&HTMLParser {
-	if d.parser == unsafe { nil } {
+	if d.parser == unsafe { nil } || d.active_parser_was_aborted {
+		return none
+	}
+	// A parser may also be aborted directly, without aborting its document.
+	if d.parser.aborted_callback != unsafe { nil } && d.parser.aborted_callback(d.parser.target) {
 		return none
 	}
 	return d.parser
@@ -10764,11 +10769,11 @@ pub fn (mut d Document) abort() {
 	}
 
 	// 4. If document has an active parser, then:
-	if d.parser != unsafe { nil } {
+	if parser := d.active_parser() {
 		// 1. Set document's active parser was aborted to true.
 		d.active_parser_was_aborted = true
 		// 2. Abort that parser with updateReadiness set to true.
-		d.parser.abort_parser(true)
+		parser.abort_parser(true)
 		// 3. Make document unsalvageable given document and "parser-aborted".
 		d.make_unsalvageable('parser-aborted')
 	}
