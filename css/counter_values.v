@@ -1823,15 +1823,19 @@ pub fn inherit_counters(element CounterElement) CounterElement {
 		}
 	}
 
-	// 3. Let sibling counters be the CSS counters set of element’s preceding sibling (if it has one),
-	//    or an empty CSS counters set otherwise.
-	//    For each counter of sibling counters, if element counters does not already contain a counter with
-	//    the same name, append a copy of counter to element counters.
+	// The preceding sibling inherits the parent's counters and can add another
+	// counter of the same name. Preserve both creators. For interoperability,
+	// a nested list's list-item counter must not renumber the outer list.
 	if sibling_counters := element_reference.previous_sibling_in_tree_order {
 		if !sibling_counters.is_empty() {
 			mut counters := element_counters or { CountersSet{} }
 			for counter in sibling_counters.counters() {
-				if counters.last_counter_with_name(counter.name) == none {
+				if counter.name == list_item_counter_name()
+					&& counters.last_counter_with_name_index(counter.name) != none {
+					continue
+				}
+				if counters.counter_with_same_name_and_creator_index(counter.name,
+					counter.originating_element) == none {
 					counters.append_copy(counter)
 				}
 			}
