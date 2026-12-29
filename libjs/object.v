@@ -238,7 +238,6 @@ mut:
 	// Class constructors can supply their own [[SourceText]].
 	source_text     ?&Utf16String
 	native_callable bool
-	callable_replaced bool
 	global_object_accessor bool
 }
 
@@ -311,10 +310,7 @@ pub fn (mut object Object) mut_exotic_slots() &ObjectExoticSlots {
 
 // Host functions may use their own implementations of [[Call]].
 pub fn (mut object Object) set_callable(callable FunctionObject) {
-	mut slots := object.mut_function_slots()
-	// Host objects can replace [[Call]] without changing method identity.
-	if slots.callable != none { slots.callable_replaced = true }
-	slots.callable = callable
+	object.mut_function_slots().callable = callable
 	object.has_call = true
 }
 

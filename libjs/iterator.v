@@ -10,8 +10,6 @@ const iterator_next_key = PropertyName.from_str('next')
 const iterator_done_key = PropertyName.from_str('done')
 const iterator_value_key = PropertyName.from_str('value')
 const iterator_return_key = PropertyName.from_str('return')
-const capture_native_step = os.getenv('VOX_LIBJS_CAPTURE_NATIVE_STEP') != '0'
-const trace_capture_native_step = os.getenv('VOX_TRACE_LIBJS_CAPTURE_NATIVE_STEP') == '1'
 const direct_iterator_value_steps = os.getenv('VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS') != '0'
 const direct_sync_iterator_dispatch = os.getenv('VOX_LIBJS_DIRECT_SYNC_ITERATOR_DISPATCH') != '0'
 const direct_array_iterator_acquisition = os.getenv('VOX_LIBJS_DIRECT_ARRAY_ITERATOR_ACQUISITION') != '0'
@@ -29,7 +27,6 @@ pub mut:
 mut:
 	async_from_sync bool
 	packed_array_next bool
-	captured_step &NativeFunction = unsafe { nil }
 	async_delegate_result AsyncDelegateResult
 }
 
@@ -163,7 +160,7 @@ pub fn iterator_step(mut vm VM, mut record IteratorRecord) !IteratorStep {
 
 fn iterator_step_impl(mut vm VM, mut record IteratorRecord, with_value bool, check_native bool) !IteratorStep {
 	if check_native {
-		if mut function := record.native_step() {
+		if mut function := native_iterator_step_function(record.next_method) {
 			step := record.run_native_iterator_step(mut vm, mut function)!
 			if step.done { return IteratorStep{done: true} }
 			return IteratorStep{result: IterationResult{done: Value.from_bool(false),
@@ -195,22 +192,6 @@ fn native_iterator_step_function(method Value) ?&NativeFunction {
 	function := method.as_object().callable() or { return none }
 	if function is NativeFunction && function.iterator_step != unsafe { nil } { return function }
 	return none
-}
-
-// GetIterator captures next_method once. Remember its native dispatch
-// only after a successful lookup, so packed arrays pay no extra lookup.
-// Profiling can still request ordinary calls between steps.
-@[inline]
-fn (mut record IteratorRecord) native_step() ?&NativeFunction {
-	if capture_native_step && record.captured_step != unsafe { nil }
-		&& !record.next_method.as_object().function_slots.callable_replaced {
-		if !use_native_iterator_steps() { return none }
-		if trace_capture_native_step { eprintln('VOX_LIBJS_CAPTURE_NATIVE_STEP') }
-		return record.captured_step
-	}
-	function := native_iterator_step_function(record.next_method) or { return none }
-	if capture_native_step { record.captured_step = function }
-	return function
 }
 
 fn (mut record IteratorRecord) run_native_iterator_step(mut vm VM, mut function NativeFunction) !IteratorStepValue {
@@ -270,7 +251,7 @@ pub fn iterator_step_value(mut vm VM, mut record IteratorRecord) !IteratorStepVa
 		}
 	}
 	if direct_iterator_value_steps {
-		if mut function := record.native_step() {
+		if mut function := native_iterator_step_function(record.next_method) {
 			if mut tier := vm.native_tier {
 				if tier.diagnostics { tier.activity.direct_iterator_value_steps++ }
 			}

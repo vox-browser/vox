@@ -301,14 +301,12 @@ fn test_iterator_dispatch_keeps_the_captured_method_per_record() {
 	mut keys := map_eval(mut vm, 'var m=new Map([[1,2],[3,4]]);m.keys()')!.as_object()
 	mut first := get_iterator_direct(mut vm, keys)!
 	assert !iterator_step(mut vm, mut first)!.done
-	assert (first.captured_step != unsafe { nil }) == (capture_native_step && use_native_iterator_steps())
 	// A second acquisition sees the replacement, while the first record
 	// keeps advancing through the live Map with its original method.
 	replacement := map_eval(mut vm, '(()=>({done:true}))')!
 	keys.define_direct_property(iterator_next_key, replacement, attribute_configurable)
 	mut second := get_iterator_direct(mut vm, keys)!
 	assert iterator_step_value(mut vm, mut second)!.done
-	assert second.captured_step == unsafe { nil }
 	_ = map_eval(mut vm, 'm.delete(3);m.set(5,6)')!
 	assert iterator_step_value(mut vm, mut first)!.value.as_double() == 5
 	assert iterator_step_value(mut vm, mut first)!.done
