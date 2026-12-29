@@ -9186,3 +9186,81 @@ links, README and latest commit. All ten SVG checks passed (driver
 and guard 0). Smoke passed 8/11 (driver and guard 1) with the same
 inline-node, ordered-list and text-decorations failures. Local evidence
 is in `docs/performance/github-libjs-20261229-1628.json`.
+
+### In-place shaping chunk comparisons (2026-12-29)
+
+Commit `d0095eb2b` compares a bounded ASCII source range without
+allocating a substring. In a UTF-16 source it compares ASCII views
+directly against the units when lengths match. Other views keep the
+original conversion. Regression tests compare every range of short
+ASCII and mixed strings with the materialized result, including embedded
+nulls, surrogate boundaries, same-length mismatches and invalid ranges.
+
+V 0.5.3 b8ab354 passed `chromium_context_shaping` with default GC and
+`-gc none` and `chromium_inline_shaping_context` with default GC.
+Guarded builds used `v -memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache` with the repository module path. All builds
+and 3 GiB runtime guards exited zero with `VOX_DIRECT_CHUNK_COMPARE=1`
+and `=0`.
+
+An initial probe on executable `668e50f6880a5e50` (LibJS generation
+1176) already exercised the change. Two superseded production builds
+were never timed. The pinned production executable `6617b4b05e80fe50`
+used parallel C, verified head `6393cd4a6`, dirty input hash
+`3a48e50213107468`. Native libraries, Brave, references and replay
+matched the preceding trial. Same fresh private profiles and HTTP
+caches, retained OS caches, scripts on, 1024 × 768 at 1× with one
+second to settle. Both candidate diagnostics recorded 66,721 ASCII
+comparisons without substring copies and 650 direct comparisons
+against UTF-16 units. Control recorded zero. The pinned diagnostics
+reported LibJS generations 1137 and 1168. All three probes showed
+zero native cache hits and no JSC context.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_DIRECT_CHUNK_COMPARE=0`
+
+| Setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 6426, 5554, 5199, 6426, 5643, 5453, 5516 | 29389717517, 28108820784, 28033303419, 28278562172, 28255916200, 28074470806, 29494029590 | 5045, 5115, 5170, 6269, 5500, 5566, 5757 |
+| control | 5603, 6365, 5645, 6148, 5584, 5402, 5242 | 28186238435, 28476827347, 27983674912, 28150552654, 28094275766, 28044281257, 28506589380 | 4651, 4965, 4977, 5239, 5389, 5457, 5497 |
+
+All 14 captures matched. Median elapsed time fell from 5603 to
+5554 ms but the candidate lost five pairs. Median process CPU rose
+from 5239 to 5500 ms, and median observed instructions rose from
+28,150,552,654 to 28,255,916,200. Load ranged from 111 to 146 on
+18 CPUs. Kept direct comparison opt-in via `VOX_DIRECT_CHUNK_COMPARE=1`.
+
+The following measurements used the experimental default before that
+switch was reversed. The pinned build also included the overflow changes
+in `6393cd4a6`. `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7 --timeout 180` measured fresh launch through PNG including
+startup and window setup. Vox includes audit and teardown, Brave ends
+at CDP delivery before audit and teardown. Process-tree instruction
+samples are lower bounds for both engines and exclude GPU and external
+services.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 6043, 5462, 5552, 5673, 5334, 4937, 5081 | 28300998437, 28235157182, 27996463465, 28353971589, 28321696978, 27767806096, 28303668995 | 0, 0, 0, 0, 0, 1, 0 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 6671, 6916, 7122, 3250, 4366, 6245, 4444 | 19955032676, 19941388828, 20561425751, 19041208906, 19737629430, 19729638066, 20128198562 | 2, 2, 1, 2, 1, 2, 2 | 0, 0, 0, 0, 2, 2, 0 |
+
+Vox won four pairs. Median capture took 5462 ms against Brave's
+6245 ms with median observed instructions of 28,300,998,437 against
+19,941,388,828. Highest Vox over lowest Brave was 1.859 for time and
+1.489 for observed instructions. Load ranged from 81 to 119. All
+content audits passed and all seven Vox audits showed LibJS without
+JSC. Brave teardown watchdogs fired in pairs 4 and 5 (zero based).
+Vox missed its reference by 67,316 pixels and Brave by 76,880–78,614.
+The comparison exited 1. These results cannot establish a speed win.
+The enclosing guard, probes, live check and A/B driver exited zero.
+
+Live GitHub reported 36 rows, 54 commit links, README and latest commit
+with LibJS generation 1112, 75 modules, zero native hits, no JSC context
+and zero reported errors. All ten SVG checks passed (driver and guard
+0). Smoke passed 8/11 (driver and guard 1) with the same inline-node,
+ordered-list and text-decorations failures. Local evidence is in
+`docs/performance/github-libjs-20261229-1708.json`.
+
+After restoring the default in `ff64736a2`, the shaping suite passed again
+with the switch unset and enabled under default GC and `-gc none`
+(all guard and test exits zero). No new browser timing is attributed
+to that build.
