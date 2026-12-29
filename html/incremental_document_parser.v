@@ -63,11 +63,11 @@ fn (mut parser IncrementalDocumentParser) initialize_parser(sniff_bytes []u8) {
 		run_html_encoding_sniffing_algorithm_with_confidence(sniff_bytes, transport_encoding)
 	}
 	standardized_encoding := encoding.get_an_encoding(result.encoding) or {
-		parser.process_body_error('Unsupported document encoding: ${result.encoding}')
+		parser.process_decoder_error('Unsupported document encoding: ${result.encoding}')
 		return
 	}
 	decoder := encoding.TextDecoder.construct(standardized_encoding, encoding.TextDecoderOptions{}) or {
-		parser.process_body_error(err.msg())
+		parser.process_decoder_error(err.msg())
 		return
 	}
 
@@ -200,7 +200,7 @@ fn (mut parser IncrementalDocumentParser) finish_body() {
 	}
 	mut decoder := parser.decoder_ or { return }
 	decoded := decoder.decode(none, encoding.TextDecodeOptions{}) or {
-		parser.process_body_error(err.msg())
+		parser.process_decoder_error(err.msg())
 		return
 	}
 	parser.append_decoded(decoded)
@@ -266,7 +266,7 @@ fn (mut parser IncrementalDocumentParser) decode_and_process(length int) {
 	decoded := decoder.decode(bytes, encoding.TextDecodeOptions{
 		stream: true
 	}) or {
-		parser.process_body_error(err.msg())
+		parser.process_decoder_error(err.msg())
 		return
 	}
 	parser.decoded_byte_count_ += length
@@ -288,11 +288,23 @@ fn (mut parser IncrementalDocumentParser) discard_input_bytes() {
 }
 
 fn (mut parser IncrementalDocumentParser) process_body_error(reason string) {
+	parser.error_ = reason
+	// An errored stream drops unread chunks. Use the retained resource header
+	// only when the parser has not already consumed any of those bytes.
+	if parser.should_continue() && parser.input_bytes_.len == 0 && parser.source_.len == 0 {
+		if body := parser.body_ {
+			if prefix := body.sniff_bytes_if_available() {
+				parser.input_bytes_ = prefix
+			}
+		}
+	}
+	// Normal EOF waits for deferred starts and parsing-blocking scripts.
+	parser.process_end_of_body()
+}
+
+fn (mut parser IncrementalDocumentParser) process_decoder_error(reason string) {
 	parser.body_ = none
 	parser.error_ = reason
-	if parser.should_continue() && parser.decoded_byte_count_ < parser.input_bytes_.len {
-		parser.decode_and_process(parser.input_bytes_.len - parser.decoded_byte_count_)
-	}
 	parser.discard_input_bytes()
 	HTMLParser.the_end(parser.document_, parser.parser_)
 }

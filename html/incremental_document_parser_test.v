@@ -57,6 +57,36 @@ fn test_incremental_document_parser_releases_body_after_read_error() {
 	assert incremental_parser.error_ == 'network error'
 }
 
+fn test_incremental_document_parser_uses_short_header_after_early_stream_error() {
+	document, body, parser := incremental_test_parser('text/html;charset=utf-8')
+	mut reader := parser
+	reader.start()
+	mut response := body
+	prefix := '<!doctype html><p id="partial">received'
+	enqueue_incremental_chunk(mut response, prefix.bytes())
+	assert reader.parser_ == none
+	response.error_stream('network failed')
+	assert document.get_element_by_id('partial')?.as_node().text_content()? == 'received'
+	assert document.get_source() == prefix
+	assert document.ready_state() == 'complete'
+	assert reader.error_ == 'network failed'
+	assert reader.body_ == none
+}
+
+fn test_incremental_document_parser_does_not_replay_header_after_first_chunk() {
+	document, body, parser := incremental_test_parser('text/html;charset=utf-8')
+	mut reader := parser
+	reader.start()
+	mut response := body
+	source := '<!doctype html><body><div>received</div>${' '.repeat(1500)}'
+	enqueue_incremental_chunk(mut response, source.bytes())
+	assert document.ready_state() == 'loading'
+	response.error_stream('network failed')
+	assert document.get_source() == source
+	assert document.ready_state() == 'complete'
+	assert reader.error_ == 'network failed'
+}
+
 fn test_incremental_document_parser_preserves_split_utf8_and_tokenizer_lookahead() {
 	document, body, parser := incremental_test_parser('text/html;charset=utf-8')
 	mut incremental_parser := parser

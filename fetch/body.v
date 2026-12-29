@@ -107,6 +107,9 @@ pub fn (body &Body) error_reason() string {
 pub fn (mut body Body) error_stream(reason string) {
 	mut stream := body.stream_
 	stream.error(reason)
+	// Wake a pending resource-header reader even for a short failed body.
+	// Its prefix survives independently of the stream's discarded queue.
+	body.set_sniff_bytes_complete()
 }
 
 pub fn (mut body Body) append_sniff_bytes(bytes []u8) {
