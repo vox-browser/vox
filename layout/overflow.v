@@ -18,6 +18,8 @@ const overflow_alignment_diagnostics = os.getenv('VOX_OVERFLOW_ALIGNMENT_DIAGNOS
 __global overflow_alignment_reported dom.UniqueNodeID
 
 // Translation of LayoutState.cpp's scrollable-overflow commit pass.
+const repeat_overflow_unions = os.getenv('VOX_REPEAT_OVERFLOW_UNIONS') == '1'
+const trace_overflow_unions = os.getenv('VOX_TRACE_OVERFLOW_UNIONS') == '1'
 const repeat_overflow_geometry = os.getenv('VOX_REPEAT_OVERFLOW_GEOMETRY') == '1'
 const trace_overflow_geometry = os.getenv('VOX_TRACE_OVERFLOW_GEOMETRY') == '1'
 const separate_overflow_groups = os.getenv('VOX_SEPARATE_OVERFLOW_GROUPS') == '1'
@@ -330,6 +332,13 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 				|| child.computed_values().overflow_y() == .visible {
 				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes,
 					if repeat_overflow_geometry { unsafe { nil } } else { &child_geometry })
+				// The border already contributed on every reachable axis. Equal
+				// inputs also have the same transformed bounds. Measure the child
+				// first so its own scrollable overflow remains available.
+				if !repeat_overflow_unions && child_overflow == raw_child_rect {
+					if trace_overflow_unions { eprintln('Vox skipped duplicate overflow union') }
+					continue
+				}
 				if transform := affine {
 					child_overflow = overflow_transformed_rect(child_overflow, transform)
 				}

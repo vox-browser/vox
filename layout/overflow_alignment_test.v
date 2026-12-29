@@ -141,3 +141,21 @@ fn test_packed_overflow_keeps_root_sparse_and_interleaved_boxes_in_preorder() {
 		}
 	}
 }
+
+fn test_transformed_overflow_propagates_only_extra_descendant_extent() {
+	for width in [40, 130] {
+		mut document := html.parse_document('<!doctype html><style>
+			body{margin:0}
+			#outer{width:100px;height:60px;overflow:auto}
+			#middle{width:40px;height:20px;transform:translateX(80px)}
+			#inner{width:${width}px;height:10px}
+		</style><div id="outer"><div id="middle"><div id="inner"></div></div></div>')
+		defer { document.finalize() }
+		_ = layout_document_typed_in_viewport(document, 400, 300)
+		outer := document.get_element_by_id('outer')?.paintable_box()?
+		middle := document.get_element_by_id('middle')?.paintable_box()?
+		assert middle.scrollable_overflow_rect()?.width_ == width
+		assert outer.scrollable_overflow_rect()?.width_ == width + 80
+		assert outer.has_scrollable_overflow()
+	}
+}
