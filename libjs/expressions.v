@@ -119,9 +119,8 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 	// Only sloppy functions need to track references to mapped arguments here.
 	if (!p.flags.strict_mode || !early_strict_arguments_check) && expression.kind.tag == .identifier_expr {
 		if id := expression.kind.identifier() {
-			if utf16_equals_ascii(id.name.as_slice(), 'arguments') && !p.flags.strict_mode
-				&& !p.scope_collector.has_declaration_in_current_function(id.name.as_slice()) {
-				p.scope_collector.set_contains_access_to_arguments_object_in_non_strict_mode()
+			if utf16_equals_ascii(id.name.as_slice(), 'arguments') {
+				p.note_mapped_arguments_use(id.name.as_slice())
 			}
 		}
 	}
@@ -138,6 +137,12 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 
 	return p.continue_parse_expression(lhs_start, expression2, min_precedence, associativity,
 		forbidden)
+}
+
+fn (mut p Parser) note_mapped_arguments_use(name []u16) {
+	if !p.flags.strict_mode && !p.scope_collector.has_declaration_in_current_function(name) {
+		p.scope_collector.set_contains_access_to_arguments_object_in_non_strict_mode()
+	}
 }
 
 fn (mut p Parser) continue_parse_expression(lhs_start Position, expression_ Expression, min_precedence int, associativity Associativity, forbidden_ ForbiddenTokens) Expression {
@@ -1290,6 +1295,15 @@ fn (mut p Parser) parse_object_property(obj_start Position) ObjectProperty {
 	// Shorthand property: { x }
 	if is_identifier {
 		if kv := key_value {
+			// A literal key suppresses reference checks until we know that
+			// the key is also the value of a shorthand property.
+			if utf16_equals_ascii(kv.as_slice(), 'arguments') {
+				if p.flags.in_class_field_initializer {
+					p.syntax_error("'arguments' is not allowed in class field initializer")
+				}
+				p.flags.function_might_need_arguments_object = true
+				p.note_mapped_arguments_use(kv.as_slice())
+			}
 			if p.flags.strict_mode && is_strict_reserved_word(kv.as_slice()) {
 				name_str := string_from_utf16_lossy(kv.as_slice())
 				p.syntax_error("'${name_str}' is a reserved keyword")

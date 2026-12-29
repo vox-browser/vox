@@ -31,6 +31,34 @@ fn assert_arguments_parameter_mapping(function &JsFunctionData, mapped bool) {
 	}
 }
 
+fn test_shorthand_arguments_preserve_aliases_through_arrows_and_direct_reads() ! {
+	for expression in ['{ arguments }', '(() => ({ arguments }))()', r'{ argum\u0065nts }'] {
+		source := 'let value = 99;
+			function f(value) {
+				const box = ${expression};
+				const first = box.arguments[0];
+				value = 2;
+				const second = box.arguments[0];
+				box.arguments[0] = 3;
+				return first === 1 && second === 2 && value === 3;
+			}
+			f(1) && value === 99;'
+		function := arguments_scope_function(source, 'f')
+		assert function.parsing_insights.might_need_arguments_object, source
+		assert_arguments_parameter_mapping(function, true)
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		mut script := Script.parse(source, vm.realm(), 'shorthand-arguments.js', unsafe { nil })!
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 2000 })!.as_bool(), source
+	}
+	for body in ['let arguments = []; return {arguments};', '"use strict"; return {arguments};',
+		'return { arguments: 1 };'] {
+		assert_arguments_parameter_mapping(arguments_scope_function('function f(a) { ${body} }',
+			'f'), false)
+	}
+	assert parse_source('class C { field = {arguments}; }', .script).has_errors()
+}
+
 fn test_var_arguments_before_first_use_keeps_parameters_mapped() {
 	for body in [
 		'var arguments; arguments[0] = 2; return a;',
