@@ -730,8 +730,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 			is_strict_mode:    true
 			is_arrow_function: false
 			parsing_insights:  FunctionParsingInsights{
-				uses_this:                  true
-				uses_this_from_environment: true
+				uses_this: true
 			}
 		})
 		return p.expression(start, ExpressionKind{
@@ -755,8 +754,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 			is_strict_mode:    true
 			is_arrow_function: false
 			parsing_insights:  FunctionParsingInsights{
-				uses_this:                  true
-				uses_this_from_environment: true
+				uses_this: true
 			}
 		})
 		return p.expression(start, ExpressionKind{

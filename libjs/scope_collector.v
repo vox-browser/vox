@@ -846,47 +846,24 @@ fn (mut sc ScopeCollector) set_contains_await_expression() {
 	sc.records[index].contains_await_expression = true
 }
 
+// This, super and new.target share the nearest ordinary function's
+// receiver. Only an intervening arrow captures it through the environment.
 fn (mut sc ScopeCollector) set_uses_this() {
-	index := sc.current
-	if index < 0 {
-		return
-	}
-	closest_fn := last_function_scope(index, sc.records)
-	this_from_env := closest_fn >= 0 && sc.records[closest_fn].is_arrow_function
-
-	// Collect ancestor indices first to avoid borrow issues.
-	mut ancestors := []int{}
-	mut ai := index
-	for ai >= 0 {
-		ancestors << ai
-		ai = sc.records[ai].parent
-	}
-	for si in ancestors {
-		if sc.records[si].scope_type == .function_scope {
-			sc.records[si].uses_this = true
-			if this_from_env {
-				sc.records[si].uses_this_from_environment = true
+	mut index := sc.current
+	mut captured := false
+	for index >= 0 {
+		if sc.records[index].scope_type == .function_scope {
+			arrow := sc.records[index].is_arrow_function
+			captured = captured || arrow
+			sc.records[index].uses_this = true
+			if captured {
+				sc.records[index].uses_this_from_environment = true
+			}
+			if !arrow {
+				break
 			}
 		}
-	}
-}
-
-fn (mut sc ScopeCollector) set_uses_new_target() {
-	index := sc.current
-	if index < 0 {
-		return
-	}
-	mut ancestors := []int{}
-	mut ai := index
-	for ai >= 0 {
-		ancestors << ai
-		ai = sc.records[ai].parent
-	}
-	for si in ancestors {
-		if sc.records[si].scope_type == .function_scope {
-			sc.records[si].uses_this = true
-			sc.records[si].uses_this_from_environment = true
-		}
+		index = sc.records[index].parent
 	}
 }
 
