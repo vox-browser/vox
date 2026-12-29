@@ -8851,3 +8851,135 @@ links, README and latest commit, zero native hits and no JavaScriptCore
 context. Measurement and analysis guards exited zero. Local receipt
 `docs/performance/github-libjs-20261229-1351-restored.json`. The
 rendering target remains open.
+
+### Direct pseudo-element ancestry on 29 December 2026
+
+The GitHub stylesheet has rules for all elements' `::before` and
+`::after`. After `ac8d1bc72`, a top-down style update could walk each
+element's candidate buckets a second time to prove that all candidate
+selectors lacked matching ancestors. The GitHub probe recorded zero
+such rejections. `fedaa7e69` records when a rule in the direct bucket
+has a single compound and targets the requested pseudo. That rule
+always survives the ancestor check. Content checks, full selector
+matching and invalidation still apply.
+
+Guarded V 0.5.3 `b8ab354` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache`. Both settings passed
+`css/pseudo_subject_rule_index_test.v` with default GC and `-gc none`
+and `css/pseudo_recompute_inventory_test.v` with default GC. These
+include removal of the universal rule, a class-only subject and live
+ancestor changes. Compiler, runtime and guard exits were zero with
+3 GiB runtime limits.
+
+Each build used the preceding section's archive, pinned Brave and
+references. `measure_load_parallelism.py --js-engine libjs --windowed
+--repeat 7 --screenshot-scale 1 --settle-seconds 1` alternated control
+and candidate in fresh processes through hydrated PNG. Separately,
+`github_hydrated_render.py --vox-js-engine libjs --repeat 7` alternated
+Vox and Brave from launch through 1024×768 1× document PNG with a
+one-second settle. This includes startup and window setup, Vox audit
+and teardown, and Brave CDP delivery. Profiles and HTTP caches were
+fresh, OS caches retained, scripts enabled and hashes verified. Polled
+instruction counts are lower bounds excluding GPU and outside services.
+
+#### Baseline with generated ancestor filtering
+
+Control set `VOX_RETAIN_GENERATED_ANCESTOR_WALK=1`. Median candidate
+and control times were 5997 and 5810 ms. LibJS probes reported
+generations 1232 and 1138 with zero native hits and no JavaScriptCore
+context.
+
+Verified head `ac8d1bc72`, inputs
+`32f7531d75df1b68`, executable
+`12e07478e979f5a7`, 33 parallel C units.
+Load ranged from 118.3 to 155.8 on 18 CPUs.
+All fourteen browser content checks passed. Vox ran LibJS (generations
+1128–1279) without a JavaScriptCore context.
+
+| Trial | Elapsed ms | Observed instructions | Missing final samples | Exits |
+| --- | --- | --- | --- | --- |
+| Candidate | 5997, 6680, 5420, 6032, 5048, 5833, 7604 | 28942316400, 29800541227, 28017373244, 28562928081, 28261881529, 28746381430, 28150393762 | — | 0, 0, 0, 0, 0, 0, 0 |
+| Control | 4933, 5810, 5667, 5566, 6202, 6327, 6584 | 28039295763, 28415685801, 28130052947, 28499062416, 28536079964, 29040509654, 29749401244 | — | 0, 0, 0, 0, 0, 0, 0 |
+| Vox | 5622, 6889, 7200, 7202, 5520, 6496, 5393 | 28306883432, 29233126349, 28693770961, 28198038893, 27923225868, 28692523500, 27693715349 | 1, 1, 1, 0, 0, 0, 1 | 0, 0, 0, 0, 0, 0, 0 |
+| Brave | 4430, 4810, 10688, 3971, 7076, 5237, 4851 | 19508081205, 19423497822, 20109823139, 19001191135, 19347702248, 19680970992, 19522257189 | 0, 0, 1, 2, 2, 3, 3 | 0, 2, 0, 0, 2, 0, 0 |
+
+Median times were 6496 ms for Vox and 4851 ms for Brave.
+Median observed instructions were 28,306,883,432 and 19,508,081,205.
+Highest Vox over lowest Brave was 1.814 for time and
+1.538 for observed instructions.
+
+Brave hit two teardown watchdogs. Both references failed, with
+67,316 different Vox pixels and 76,880–76,889 for Brave. The live check
+reported generation 1051, 75 modules, 36 rows and 54 commit links.
+
+In pair zero, the Vox navigation controls gained shading and the lower
+divider moved up one pixel. Comparing the sidebar rectangle (720,240)
+to (1010,766), exclusive end, against the reference one pixel lower
+reduced differences from 15,221 to 1,437. The same offset increased
+Brave differences from 18,857 to 25,533. This diagnostic explains
+part of Vox's mismatch only. All gates retain unmodified coordinates.
+
+#### Direct bucket shortcut
+
+Control set `VOX_SKIP_PROVEN_PSEUDO_ANCESTRY=0`. Separate traces with
+`VOX_TRACE_PROVEN_PSEUDO_ANCESTRY=1` counted 5,888 skips each for
+before and after, zero in control. Both ran LibJS (generations 1122
+and 1110) with zero native hits and no JavaScriptCore context. All
+28 Vox-only 1× captures across both builds had PNG hash prefix
+`3d2974a6d4a3f7a6`. Median process CPU fell from 5412 to 5034 ms
+and median observed instructions from 28,558,173,137 to 28,407,840,691.
+Elapsed time rose from 5977 to 6276 ms, with two candidate wins in
+seven pairs. This does not establish a page speedup.
+
+Verified head `c2061a9ad`, inputs
+`39144480848db353`, executable
+`2840fc130582ce3d`, 33 parallel C units.
+Load ranged from 84.9 to 151.6 on 18 CPUs.
+All fourteen browser content checks passed. Vox ran LibJS (generations
+1123–1209) without a JavaScriptCore context.
+
+| Trial | Elapsed ms | Observed instructions | Missing final samples | Exits |
+| --- | --- | --- | --- | --- |
+| Candidate | 6515, 5645, 6347, 5333, 6588, 6232, 6276 | 28025460333, 28550961653, 28168261802, 28017965551, 28407840691, 28650655969, 29286687848 | — | 0, 0, 0, 0, 0, 0, 0 |
+| Control | 5897, 5937, 6275, 6438, 5977, 5682, 6009 | 28246063616, 29328220397, 29592504639, 28511099244, 29371283179, 28370531087, 28558173137 | — | 0, 0, 0, 0, 0, 0, 0 |
+| Vox | 5425, 7848, 6370, 5361, 5422, 6621, 5844 | 27754935489, 29084607119, 28481247046, 27832612686, 28128032334, 28312157708, 28206631568 | 1, 1, 1, 0, 0, 0, 1 | 0, 0, 0, 0, 0, 0, 0 |
+| Brave | 3827, 8277, 25186, 5556, 24830, 11215, 8362 | 19309231056, 20331140586, 19935081773, 19100769437, 20131010472, 20394214108, 19970814630 | 2, 3, 1, 3, 1, 3, 2 | 0, 0, 0, 2, 0, 0, 0 |
+
+Median times were 5844 ms for Vox and 8362 ms for Brave.
+Median observed instructions were 28,206,631,568 and 19,970,814,630.
+Highest Vox over lowest Brave was 2.051 for time and
+1.523 for observed instructions.
+
+Vox finished first in six pairs. One Brave process exited 2 after the
+teardown watchdog fired. Vox missed its reference by 67,316 pixels
+and Brave by 76,880–76,889. Neither cohort qualifies. Both comparison
+drivers exited 1, both live checks and enclosing guards exited zero.
+The second live check reported LibJS generation 1020, 75 modules,
+36 rows, 54 commit links, README and latest commit. Both live checks
+had zero native hits and no JavaScriptCore context. All ten SVG checks
+passed (guard and driver 0). The smoke suite passed 8/11 (guard and
+driver 1), with inline-node, ordered-list and text-decorations still
+failing. Local receipts are `docs/performance/github-libjs-20261229-1500.json`
+and `docs/performance/github-libjs-20261229-1500-new.json`.
+
+#### Separate 2× diagnostic
+
+A changed executable stopped the first preflight before launch (guard
+1). The new 33-unit parallel executable `f330dc6735bb26e4`, verified
+head `5ab852fbc`, was pinned for both arms. A diagnostic recorded
+8,560 bypasses, LibJS generation 1177, zero native hits and no
+JavaScriptCore context. With `--screenshot-scale 2` and no extra settle,
+all fourteen PNGs matched each other. Browser, driver and guard exits
+were zero. Load ranged from about 55 to 64 on 18 CPUs.
+
+| Filter | Launch through PNG ms | Observed instructions |
+| --- | --- | --- |
+| Shortcut | 3804, 4885, 4974, 5354, 5519, 3889, 5004 | 28157127791, 28901311418, 28960075496, 28288066563, 28757367237, 28072946132, 28579272510 |
+| Control | 4265, 4776, 4883, 6112, 6245, 6218, 5754 | 28551774061, 28741394280, 27872754818, 28559283598, 29724672794, 29385569693, 29010678419 |
+
+The shortcut won five pairs. Median elapsed time fell from 5754 to
+4974 ms and observed instructions from 28,741,394,280 to 28,579,272,510,
+while median process CPU rose from 5038 to 5153 ms. Retained the
+shortcut because it removes redundant walks and both scales used
+fewer median instructions. The mixed timings and host contention leave
+the speed effect uncertain. The Brave target remains open.
