@@ -18,8 +18,8 @@ struct C.VoxBlurPass {
 	height    i32
 	count     i32
 	direction i32
-	mapping   [4]f32
 mut:
+	mapping   [4]f32
 	matrices voidptr
 	matrix_count i32
 	subset [4]i32
@@ -63,8 +63,8 @@ pub struct ColorBlurRows {
 pub:
 	// Constrain bilinear taps to the requested subset of a shared input.
 	subset bool
-	// Position of the first resize's crop in that shared input.
-	subset_offset [2]i32
+	// Shared ink beyond the first resize's left, top, right and bottom edges.
+	subset_outsets [4]i32
 	// A draw clips the reduced texture to the requested tile before
 	// positioning it. A zero span selects the whole axis.
 	draw_bounds [4]i32
@@ -174,9 +174,31 @@ pub fn document_color_blurs(src &u8, width i32, height i32, pitch i32, dst &u8,
 	// transparent margin can round away the fraction that determines
 	// which side of a bilinear sampling boundary the edge lands on.
 	ink := stages[0]
-	input := if wide { unsafe { src + int(ink.ink_y) * pitch + ink.ink_x * 4 } } else { src }
-	input_width := if wide { ink.ink_width } else { width }
-	input_height := if wide { ink.ink_height } else { height }
+	mut input := src
+	mut input_width, mut input_height := width, height
+	if wide {
+		// Rounding the grid outward can put the first or last sample
+		// just over one source pixel outside the crop. Include its two
+		// bilinear taps only where the shared image supplies them.
+		extra := rows.subset_outsets
+		left := math.min(i32(2), math.min(ink.ink_x, extra[0]))
+		top := math.min(i32(2), math.min(ink.ink_y, extra[1]))
+		right := math.min(i32(2), math.min(width - ink.ink_x - ink.ink_width, extra[2]))
+		bottom := math.min(i32(2), math.min(height - ink.ink_y - ink.ink_height, extra[3]))
+		if left < 0 || top < 0 || right < 0 || bottom < 0 { return 0 }
+		input = unsafe { src + int(ink.ink_y - top) * pitch + (ink.ink_x - left) * 4 }
+		input_width = ink.ink_width + left + right
+		input_height = ink.ink_height + top + bottom
+		// Framed draws subtract the upload origin after interpolation.
+		// A half-size pass instead maps directly into the uploaded pixels.
+		if passes[0].direction == C.VOX_BLUR_RESIZE {
+			passes[0].subset[0] -= left
+			passes[0].subset[1] -= top
+		} else {
+			passes[0].mapping[2] += left
+			passes[0].mapping[3] += top
+		}
+	}
 	return C.vox_filter_passes(input, input_width, input_height, pitch, dst, &pairs[0], passes.data, i32(passes.len), 4,
 		rows.backdrop, rows.backdrop_pitch)
 }
@@ -195,7 +217,7 @@ fn blur_grid_half_extent(length i32, scale f32) f32 {
 
 // The first resize has a one-texel transparent border on both surfaces.
 // Interpolate in the shared source's coordinates, including the border.
-// The shader subtracts the crop origin because only the ink is uploaded.
+// The shader subtracts the upload origin after interpolation.
 fn blur_resize_axis(length i32, scale f32, extent f32, origin i32) (f32, f32) {
 	half := f32(length) * .5
 	edge := half * scale
@@ -264,8 +286,8 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 			top, bottom := blur_reduced_resize_axis(stage.ink_height, current, next, ny, y + border)
 			mapping = [left, top, right, bottom]!
 		} else if framed {
-			subset[0] = rows.subset_offset[0] + border
-			subset[1] = rows.subset_offset[1] + border
+			subset[0] = rows.subset_outsets[0] + border
+			subset[1] = rows.subset_outsets[1] + border
 			left, right := blur_resize_axis(stage.ink_width, next, nx, subset[0])
 			top, bottom := blur_resize_axis(stage.ink_height, next, ny, subset[1])
 			mapping = [left, top, right, bottom]!

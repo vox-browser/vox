@@ -189,7 +189,7 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		}
 		if begin == start { break }
 		stages.clear()
-		mut subset_offset := [2]i32{}
+		mut subset_outsets := [4]i32{}
 		for stop > start {
 			// A color filter between two reduced grids maps the sample
 			// read by the next blur, before that sample is stored as bytes.
@@ -223,11 +223,13 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 				return BlurBounds{}
 			}
 			if subset && wide && stages.len == 0 {
-				// The other branch can extend the shared image above or
-				// to the left of this crop. Keep that origin for sampling.
+				// The first resize is centered on this branch's crop, but
+				// its edge samples can reach ink shared with the other branch.
 				shared := output.combine(sibling).expand(remaining)
-				subset_offset = [i32(ink_left - math.max(left, shared.left)),
-					i32(ink_top - math.max(top, shared.top))]!
+				subset_outsets = [i32(ink_left - math.max(left, shared.left)),
+					i32(ink_top - math.max(top, shared.top)),
+					i32(math.min(right, shared.right) - ink_right),
+					i32(math.min(bottom, shared.bottom) - ink_bottom)]!
 			}
 			stage := ggshape.ColorBlurStage{
 				input_matrices: blur_color_matrices(unsafe { operations + next }, stop - next) or { return none }
@@ -279,7 +281,7 @@ fn (tile FilterTile) apply(pixels &u8, operations &C.NativeCSSFilterOperation, s
 		// Metal uploads the entire input before writing the result back.
 		if ggshape.document_color_blurs(pixels, width, height, width * 4, pixels, stages,
 			subset: subset
-			subset_offset: subset_offset
+			subset_outsets: subset_outsets
 			draw_bounds: draw.offset(-sx, -sy).coordinates()
 			resolve: if remaining > 0 { ggshape.ColorBlurResolve.intermediate } else { resolve }
 			backdrop: if stop == start { backdrop } else if transparent.len > 0 {

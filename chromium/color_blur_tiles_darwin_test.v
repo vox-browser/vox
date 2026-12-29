@@ -829,6 +829,16 @@ fn test_reduced_blur_maps_the_destination_frame_before_recentering() {
 		[[106, 188, 253, 233, 167], [105, 197, 253, 229, 164]])
 }
 
+fn test_wide_blur_samples_shared_ink_on_both_sides_of_tile_crops() {
+	// Chromium 157. The second tile cuts the first rectangle at the
+	// top and the second at the bottom. Replacing the adjacent shared
+	// texel with transparent black changes these channels by two levels.
+	check_split_blur_shadow(369, 199, 63, 52, 15, 56, 178,
+		[[382, 255, 170, 167, 184], [405, 255, 198, 161, 151]])
+	check_split_blur_shadow(68, 486, 25, 78, 14, 53, 0,
+		[[81, 508, 212, 168, 165]])
+}
+
 fn test_fractional_resize_preserves_the_shared_shadow_crop_origin() {
 	// Chromium 157. At the first tile boundary the foreground starts
 	// 12 pixels below the mask input. Rebasing it lowers green to 208.
