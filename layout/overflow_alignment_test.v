@@ -110,3 +110,34 @@ fn test_overflow_containment_keeps_child_border_and_stops_descendants() {
 		}
 	}
 }
+
+fn test_packed_overflow_keeps_root_sparse_and_interleaved_boxes_in_preorder() {
+	mut packed := ContainedLayoutBoxes{packed: true, slots: []u32{len: 5}}
+	mut reference := ContainedLayoutBoxes{slots: []u32{len: 5}}
+	root := &Node{}
+	packed.visit(root)
+	for i in 0 .. 80 {
+		child := &Node{}
+		key := u32(i % 4) * 2
+		packed.visit(child)
+		packed.add(key, child)
+		reference.add(key, child)
+	}
+	packed.pack()
+	assert packed.preorder.len == 81
+	assert voidptr(packed.preorder[0]) == voidptr(root)
+	assert packed.flat.len == 60
+	assert packed.groups.len == 0
+	for key in 0 .. 8 {
+		expected := reference.children(u32(key)) or {
+			assert packed.children(u32(key)) == none
+			continue
+		}
+		actual := packed.children(u32(key))?
+		assert actual.len == expected.len
+		for i, node in actual {
+			assert voidptr(node) == voidptr(expected[i])
+			assert voidptr(node) == voidptr(packed.preorder[1 + i * 4 + key / 2])
+		}
+	}
+}

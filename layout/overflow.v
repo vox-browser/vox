@@ -20,18 +20,46 @@ __global overflow_alignment_reported dom.UniqueNodeID
 // Translation of LayoutState.cpp's scrollable-overflow commit pass.
 const repeat_overflow_geometry = os.getenv('VOX_REPEAT_OVERFLOW_GEOMETRY') == '1'
 const trace_overflow_geometry = os.getenv('VOX_TRACE_OVERFLOW_GEOMETRY') == '1'
+const separate_overflow_groups = os.getenv('VOX_SEPARATE_OVERFLOW_GROUPS') == '1'
 const hash_overflow_boxes = os.getenv('VOX_HASH_OVERFLOW_BOXES') == '1'
 const overflow_index_diagnostics = os.getenv('VOX_OVERFLOW_INDEX_DIAGNOSTICS') == '1'
 
-// Document passes already have compact layout ordinals. A one-based slot
-// points at the containing block's children in traversal order. Only actual
-// containing blocks need a list. Subtree passes and sparse indices keep the
-// map so their allocation does not scale with the whole document.
+// Document passes have compact layout ordinals. Record each box once in
+// preorder, including the root and boxes excluded from overflow propagation.
+// Subtree passes and outlying ordinals keep the sparse map.
 struct ContainedLayoutBoxes {
 mut:
+	packed bool
+	preorder []&Node
+	parent_keys []u32
+	flat []&Node
 	slots  []u32
 	groups [][]&Node
 	sparse map[u32][]&Node
+}
+
+fn (mut boxes ContainedLayoutBoxes) visit(node &Node) {
+	boxes.preorder << node
+	// An out-of-range key means this box has no dense parent group.
+	boxes.parent_keys << u32(boxes.slots.len)
+}
+
+// Turn child counts into exclusive ends. Filling backwards leaves each
+// slot pointing to its first child and preserves order even when groups
+// interleave. No array slices are published until all writes have finished.
+fn (mut boxes ContainedLayoutBoxes) pack() {
+	mut total := u32(0)
+	for i in 0 .. boxes.slots.len {
+		total += boxes.slots[i]
+		boxes.slots[i] = total
+	}
+	boxes.flat = []&Node{len: int(total), init: unsafe { nil }}
+	for i := boxes.preorder.len - 1; i >= 0; i-- {
+		key := boxes.parent_keys[i]
+		if key >= boxes.slots.len { continue }
+		boxes.slots[key]--
+		boxes.flat[boxes.slots[key]] = boxes.preorder[i]
+	}
 }
 
 fn (mut boxes ContainedLayoutBoxes) add(key u32, node &Node) {
@@ -39,6 +67,11 @@ fn (mut boxes ContainedLayoutBoxes) add(key u32, node &Node) {
 		mut contained := boxes.sparse[key] or { []&Node{} }
 		contained << node
 		boxes.sparse[key] = contained
+		return
+	}
+	if boxes.packed {
+		boxes.parent_keys[boxes.parent_keys.len - 1] = key
+		boxes.slots[key]++
 		return
 	}
 	slot := boxes.slots[key]
@@ -55,6 +88,11 @@ fn (boxes &ContainedLayoutBoxes) children(key u32) ?[]&Node {
 		return boxes.sparse[key] or { return none }
 	}
 	slot := boxes.slots[key]
+	if boxes.packed {
+		end := if key + 1 < boxes.slots.len { int(boxes.slots[key + 1]) } else { boxes.flat.len }
+		if int(slot) == end { return none }
+		return boxes.flat[int(slot)..end]
+	}
 	if slot == 0 { return none }
 	return boxes.groups[slot - 1]
 }
@@ -71,8 +109,24 @@ fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 	capacity := state.used_values_store.pages.len * int(layout_state_page_size)
 	if !hash_overflow_boxes && capacity > 0 && capacity <= 262144 {
 		contained_boxes.slots = []u32{len: capacity}
+		if !separate_overflow_groups {
+			reserve := if capacity > 4096 { 4096 } else { capacity }
+			contained_boxes.packed = true
+			contained_boxes.preorder = []&Node{cap: reserve}
+			contained_boxes.parent_keys = []u32{cap: reserve}
+		}
 	}
 	collect_contained_layout_boxes(root, state, mut contained_boxes)
+	if contained_boxes.packed {
+		contained_boxes.pack()
+		if overflow_index_diagnostics {
+			eprintln('Vox packed overflow boxes=${contained_boxes.preorder.len} children=${contained_boxes.flat.len} sparse=${contained_boxes.sparse.len}')
+		}
+		for box in contained_boxes.preorder {
+			measure_scrollable_overflow(mut state, box, contained_boxes, unsafe { nil })
+		}
+		return
+	}
 	if overflow_index_diagnostics {
 		eprintln('Vox overflow index groups=${contained_boxes.groups.len} sparse=${contained_boxes.sparse.len}')
 	}
@@ -81,6 +135,7 @@ fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 
 fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes ContainedLayoutBoxes) {
 	if node.is_box() {
+		if boxes.packed { boxes.visit(node) }
 		if styled := node.as_node_with_style() {
 			if used := state.try_get(styled) {
 				if !used.svg_rendering_disabled() {
