@@ -155,6 +155,20 @@ fn test_parser_blocking_stylesheet_resumes_parser_asynchronously() {
 	}
 }
 
+fn test_script_src_reflects_unparseable_urls_and_ignores_namespaced_attributes() {
+	mut document := dom.Document.create(dom.URL{ value: 'https://example.test/page' })
+	defer { document.finalize() }
+	mut element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'script')!
+	script := unsafe { &dom.HTMLScriptElement(element) }
+	assert html_script_element_src(script) == ''
+	element.set_attribute_value_ns('src', 'other.js', none, 'urn:other')
+	assert html_script_element_src(script) == ''
+	element.set_attribute_value_ns('src', 'http://[invalid', none, none)
+	assert html_script_element_src(script) == 'http://[invalid'
+	element.set_attribute_value_ns('src', 'local.js', none, none)
+	assert html_script_element_src(script) == 'https://example.test/local.js'
+}
+
 fn test_script_dom_receiver_lifecycle_and_text_idl_algorithms() {
 	executed_scripts = []
 	mut document := parse_document('<body><script></script></body>')

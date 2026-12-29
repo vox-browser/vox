@@ -757,7 +757,7 @@ pub fn html_script_element_post_connection(element &dom.HTMLScriptElement) {
 pub fn html_script_element_src(element &dom.HTMLScriptElement) string {
 	dom_element := script_dom_element(element)
 	raw := dom_element.get_attribute_ns(none, 'src') or { return '' }
-	return dom_element.document().encoding_parse_and_serialize_url(raw) or { return '' }
+	return dom_element.document().encoding_parse_and_serialize_url(raw) or { raw }
 }
 
 pub fn set_html_script_element_src(element &dom.HTMLScriptElement, value string) {
