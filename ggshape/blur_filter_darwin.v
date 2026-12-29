@@ -320,18 +320,18 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		return [current, current, x + pad - cx * current, y + pad + (offset - cy) * current]!
 	}
 	bounds := rows.draw_bounds
+	w_scale := f32(stage.ink_width) / (f32(stage.ink_width) * current)
+	h_scale := f32(stage.ink_height) / (f32(stage.ink_height) * current)
 	if rows.resolve == .shadow {
 		// The shadow merge draws an antialiased quad. Recover the two
 		// device-space edge gradients from its inverse transform.
-		w_scale := f32(stage.ink_width) / (f32(stage.ink_width) * current)
-		h_scale := f32(stage.ink_height) / (f32(stage.ink_height) * current)
 		inv_det := f32(1) / (w_scale * h_scale)
 		edge = [bounds[0], bounds[1] - rows.output_y,
 			blur_edge_coverage(x + pad, current, cx, bounds[0], bounds[2], h_scale * inv_det),
 			blur_edge_coverage(y + pad, current, cy, bounds[1], bounds[3], w_scale * inv_det)]!
 	}
-	sx, tx := blur_resolve_axis(x + pad, current, cx, bounds[0], bounds[2], rows.resolve)
-	sy, ty := blur_resolve_axis(y + pad, current, cy, bounds[1], bounds[3], rows.resolve)
+	sx, tx := blur_resolve_axis(x + pad, current, w_scale, cx, bounds[0], bounds[2], rows.resolve)
+	sy, ty := blur_resolve_axis(y + pad, current, h_scale, cy, bounds[1], bounds[3], rows.resolve)
 	return [sx, sy, tx, ty + f32(rows.output_y) * sy]!
 }
 
@@ -352,7 +352,7 @@ fn blur_edge_coverage(half f32, scale f32, center f32, low i32, high i32, gradie
 // When merging a shadow, both layers clip at the device pixel instead.
 // Project the two edges independently onto Chromium's 1/256-pixel grid
 // because a tile can cut just one side of the padded texture.
-fn blur_resolve_axis(half f32, scale f32, center f32, low i32, high i32,
+fn blur_resolve_axis(half f32, scale f32, device_scale f32, center f32, low i32, high i32,
 	resolve ColorBlurResolve) (f32, f32) {
 	mut left, mut right := -half, half
 	if high > low {
@@ -365,11 +365,25 @@ fn blur_resolve_axis(half f32, scale f32, center f32, low i32, high i32,
 		left = math.max(left, lo)
 		right = math.min(right, hi)
 	}
-	start := math.round(f64(left) * 256 / scale) / 256
-	end := math.round(f64(right) * 256 / scale) / 256
+	// Project relative to the output layer, including the two transparent
+	// texels around the reduced image. Keep the rounded translation
+	// separate from the vertex multiply-add.
+	layer := f32(math.floor(center - half * device_scale))
+	middle := half + 2
+	extent := middle * device_scale
+	origin := (center - layer) - extent
+	start := layer + blur_snap_vertex(origin, middle + left, device_scale)
+	end := layer + blur_snap_vertex(origin, middle + right, device_scale)
 	if end <= start { return scale, half - center * scale }
 	slope := f64(right - left) / (end - start)
-	return f32(slope), f32(f64(half + left) - (f64(center) + start) * slope)
+	return f32(slope), f32(f64(half + left) - start * slope)
+}
+
+// Halfway positions round toward increasing device coordinates on both
+// sides of the quad. Round the transformed vertex only once to float.
+fn blur_snap_vertex(origin f32, position f32, scale f32) f64 {
+	device := f32(f64(position) * scale + origin)
+	return math.floor(f64(device) * 256 + .5) / 256
 }
 
 struct ShadowMask {

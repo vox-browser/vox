@@ -859,6 +859,15 @@ fn test_wide_shadow_merge_preserves_coverage_at_the_viewport_edges() {
 		[[0, 354, 253, 236, 170], [0, 364, 251, 235, 169], [0, 386, 251, 235, 169]])
 }
 
+fn test_shadow_merge_snaps_fractional_blur_edges_before_sampling() {
+	// Chromium 157 at 800x600. A transparent shadow isolates the
+	// foreground, then a visible shadow exercises the translated mask.
+	check_split_blur_shadow(219, 56, 42, 39, 40.7734375, 134, 0,
+		[[301, 50, 255, 233, 168], [196, 70, 246, 228, 171], [196, 80, 246, 228, 171]])
+	check_split_blur_shadow(219, 199, 42, 52, 12.6015625, 49, 178,
+		[[217, 195, 216, 206, 180], [240, 231, 144, 98, 152], [217, 241, 162, 160, 187]])
+}
+
 fn check_split_blur_shadow(x int, y int, w int, h int, sigma f32, pad int, alpha int, samples [][]int) {
 	mut src := []u8{len: w * h * 4}
 	for i in 0 .. w * h {

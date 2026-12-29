@@ -90,6 +90,40 @@ fn test_wide_blur_resolves_each_padded_axis_on_the_device_subpixel_grid() {
 	}
 }
 
+fn test_wide_blur_snaps_both_halfway_edges_in_device_coordinates() {
+	// Chromium 157, a 99x65 #4385ff rectangle on black. The vertical
+	// half extent of 23 texels puts both edges halfway between steps
+	// on the 1/256-pixel grid. Rounding about the center shifts samples.
+	check_blur_grid_samples(99, 12.6015625, [[-7, -8, 0, 5], [34, 38, 2, 250], [74, 57, 2, 174]])
+	// A 63x65 rectangle at this radius also checks the translation of
+	// the padded texture. Dropping its border changes all three samples.
+	check_blur_grid_samples(63, 10.2578125, [[39, -11, 0, 10], [56, 21, 1, 99], [10, 42, 2, 214]])
+}
+
+fn check_blur_grid_samples(ink_width int, sigma f32, samples [][]int) {
+	pad := int(math.ceil(3 * sigma))
+	width, height := ink_width + 2 * pad, 65 + 2 * pad
+	mut src := []u8{len: width * height * 4}
+	for y in pad .. pad + 65 {
+		for x in pad .. pad + ink_width {
+			for c, value in [u8(67), 133, 255, 255] {
+				src[(y * width + x) * 4 + c] = value
+			}
+		}
+	}
+	mut dst := []u8{len: src.len}
+	bg := []u8{len: src.len}
+	assert document_color_blur(src.data, i32(width), i32(height), i32(width * 4), dst.data,
+		sigma, i32(pad), i32(pad), i32(ink_width), 65,
+		backdrop: bg.data
+		backdrop_pitch: i32(width * 4)
+	) == 1
+	for sample in samples {
+		p := ((pad + sample[1]) * width + pad + sample[0]) * 4
+		assert dst[p + sample[2]] == sample[3], 'sigma=${sigma} sample=${sample}'
+	}
+}
+
 fn test_wide_shadow_resolve_preserves_coverage_on_the_clipped_row() {
 	// Chromium 157, a 400x39 #4385ff rectangle over black with a
 	// transparent drop-shadow. Only the first row touches the clip.
