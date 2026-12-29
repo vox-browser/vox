@@ -291,3 +291,35 @@ fn test_offset_dimensions_round_fractional_border_boxes() {
 	assert html_element_offset_width(html_element) == 10
 	assert html_element_offset_height(html_element) == 21
 }
+
+// Ladybird 7c00a8df410c08e0b0dc870607f3841d1292d34c.
+fn test_rendered_text_deep_descendants_keep_paragraph_boundaries_and_siblings() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut root := document.create_element_ns(ns_html, 'div')!.as_node()
+	root.set_layout_node(&dom.LayoutNode{display_: dom.CSSDisplay_{is_block_outside_: true}})
+	for value in ['before', 'middle', 'after'] {
+		mut parent := root
+		if value == 'middle' {
+			mut paragraph := document.create_element_ns(ns_html, 'p')!.as_node()
+			paragraph.set_layout_node(&dom.LayoutNode{display_: dom.CSSDisplay_{is_block_outside_: true}})
+			root.append_child_impl(paragraph)
+			parent = paragraph
+			// Link directly to keep fixture construction linear.
+			for _ in 0 .. 16384 {
+				mut child := document.create_element_ns(ns_html, 'span')!.as_node()
+				child.parent_ = parent
+				child.index_in_parent_ = 0
+				parent.children << child
+				parent = child
+			}
+		}
+		mut text := document.create_text_node(value).as_node()
+		mut layout := &dom.LayoutNode{is_text_node_: true}
+		layout.set_rendered_text_chunks([value])
+		text.set_layout_node(layout)
+		parent.append_child_impl(text)
+	}
+	assert join_rendered_text(rendered_text_collection_steps(root)) == 'before\n\nmiddle\n\nafter'
+}

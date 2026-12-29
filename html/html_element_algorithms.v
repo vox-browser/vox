@@ -9,6 +9,7 @@ module html
 import aria
 import dom
 import math
+import strings
 
 pub enum AutocapitalizationHint {
 	default_
@@ -228,53 +229,70 @@ struct RequiredLineBreakCount {
 
 type RenderedTextItem = RequiredLineBreakCount | string
 
-fn html_element_rendered_text_collection_steps(node &dom.Node) []RenderedTextItem {
-	mut items := []RenderedTextItem{}
-	for child in node.children_as_vector() {
-		items << html_element_rendered_text_collection_steps(child)
-	}
-	layout_node := node.layout_node() or {
-		return items
-	}
-	if layout_node.visibility_ != .visible {
-		return items
-	}
-	if layout_node.content_visibility_ == .hidden {
-		return items
+struct RenderedTextFrame {
+	node &dom.Node
+mut:
+	next_child int
+	paragraph bool
+	block bool
+	tab bool
+	newline bool
+}
+
+// Emit leading breaks before descending. Keep the trailing separators on the
+// ancestor stack so that a deep tree needs neither recursion nor list prepends.
+fn begin_rendered_text(node &dom.Node, mut items []RenderedTextItem) RenderedTextFrame {
+	mut frame := RenderedTextFrame{node: node}
+	layout_node := node.layout_node() or { return frame }
+	if layout_node.visibility_ != .visible || layout_node.content_visibility_ == .hidden {
+		return frame
 	}
 	if node.is_text() {
-		mut text_items := []RenderedTextItem{}
 		for chunk in layout_node.rendered_text_chunks() {
-			text_items << RenderedTextItem(chunk)
+			items << RenderedTextItem(chunk)
 		}
-		return text_items
+		return frame
 	}
-	element := node.as_element() or { return items }
+	element := node.as_element() or { return frame }
 	if element.local_name() == 'br' {
-		items << RenderedTextItem('\n')
-		return items
+		frame.newline = true
+		return frame
 	}
 	display := layout_node.display()
-	if display.is_table_cell() && node.next_sibling() != none {
-		items << RenderedTextItem('\t')
+	frame.tab = display.is_table_cell() && node.next_sibling() != none
+	frame.newline = display.is_table_row() && node.next_sibling() != none
+	frame.paragraph = element.local_name() == 'p'
+	frame.block = display.is_block_outside() || display.is_table_caption()
+	if frame.block { items << RenderedTextItem(RequiredLineBreakCount{count: 1}) }
+	if frame.paragraph { items << RenderedTextItem(RequiredLineBreakCount{count: 2}) }
+	return frame
+}
+
+fn collect_rendered_text(node &dom.Node, mut items []RenderedTextItem, mut stack []RenderedTextFrame) {
+	stack << begin_rendered_text(node, mut items)
+	for stack.len > 0 {
+		index := stack.len - 1
+		parent := stack[index].node
+		if stack[index].next_child < parent.children.len {
+			child := parent.children[stack[index].next_child]
+			stack[index].next_child++
+			stack << begin_rendered_text(child, mut items)
+			continue
+		}
+		frame := stack.pop()
+		if frame.tab { items << RenderedTextItem('\t') }
+		if frame.newline { items << RenderedTextItem('\n') }
+		if frame.paragraph { items << RenderedTextItem(RequiredLineBreakCount{count: 2}) }
+		if frame.block { items << RenderedTextItem(RequiredLineBreakCount{count: 1}) }
 	}
-	if display.is_table_row() && node.next_sibling() != none {
-		items << RenderedTextItem('\n')
-	}
-	if element.local_name() == 'p' {
-		items.prepend(RenderedTextItem(RequiredLineBreakCount{ count: 2 }))
-		items << RenderedTextItem(RequiredLineBreakCount{ count: 2 })
-	}
-	if display.is_block_outside() || display.is_table_caption() {
-		items.prepend(RenderedTextItem(RequiredLineBreakCount{ count: 1 }))
-		items << RenderedTextItem(RequiredLineBreakCount{ count: 1 })
-	}
-	return items
 }
 
 $if test {
 	fn rendered_text_collection_steps(node &dom.Node) []RenderedTextItem {
-		return html_element_rendered_text_collection_steps(node)
+		mut items := []RenderedTextItem{}
+		mut stack := []RenderedTextFrame{}
+		collect_rendered_text(node, mut items, mut stack)
+		return items
 	}
 }
 
@@ -286,36 +304,31 @@ pub fn html_element_get_the_text_steps(element &dom.HTMLElement) string {
 		return node.descendant_text_content()
 	}
 	mut results := []RenderedTextItem{}
-	for child in node.children_as_vector() {
-		results << html_element_rendered_text_collection_steps(child)
+	mut stack := []RenderedTextFrame{}
+	for child in node.children {
+		collect_rendered_text(child, mut results, mut stack)
 	}
-	for results.len > 0 && results[0] is RequiredLineBreakCount {
-		results.delete(0)
-	}
-	for results.len > 0 && results.last() is RequiredLineBreakCount {
-		results.delete_last()
-	}
-	mut output := ''
-	mut index := 0
-	for index < results.len {
-		item := results[index]
-		if item is string {
-			output += item
-			index++
-			continue
-		}
-		mut maximum := (item as RequiredLineBreakCount).count
-		index++
-		for index < results.len && results[index] is RequiredLineBreakCount {
-			count := (results[index] as RequiredLineBreakCount).count
-			if count > maximum {
-				maximum = count
+	return join_rendered_text(results)
+}
+
+fn join_rendered_text(results []RenderedTextItem) string {
+	mut output := strings.new_builder(0)
+	mut pending := 0
+	mut saw_text := false
+	for item in results {
+		match item {
+			RequiredLineBreakCount {
+				if saw_text && item.count > pending { pending = item.count }
 			}
-			index++
+			string {
+				for _ in 0 .. pending { output.write_u8(`\n`) }
+				pending = 0
+				output.write_string(item)
+				saw_text = true
+			}
 		}
-		output += '\n'.repeat(maximum)
 	}
-	return output
+	return output.str()
 }
 
 pub fn html_element_inner_text(element &dom.HTMLElement) string {
