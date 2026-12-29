@@ -86,7 +86,7 @@ pub fn (e &Element) is_focusable() bool {
 			to_ascii_lowercase(e.get_attribute_value('type')) != 'hidden' && !e.is_actually_disabled()
 				&& e.meets_focusable_area_rendering_requirements()
 		}
-		'dialog', 'iframe', 'object', 'audio', 'video' {
+		'dialog', 'frame', 'iframe', 'object', 'audio', 'video' {
 			e.meets_focusable_area_rendering_requirements()
 		}
 		'summary' {

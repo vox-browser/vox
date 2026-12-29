@@ -38,6 +38,18 @@ fn test_elements_in_display_none_subtrees_are_not_focusable_areas() {
 	assert !body.is_focusable()
 }
 
+fn test_frame_focusability_follows_navigable_container_rendering_requirements() {
+	document := focusable_area_test_document()
+	html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
+	frameset := focusable_area_test_append(document, html.as_node(), 'frameset', {})
+	visible := focusable_area_test_append(document, frameset.as_node(), 'frame', {})
+	hidden := focusable_area_test_append(document, frameset.as_node(), 'frame', {
+		'style': 'display: none'
+	})
+	assert visible.is_focusable()
+	assert !hidden.is_focusable()
+}
+
 fn test_media_elements_are_focusable_areas_without_controls() {
 	document := focusable_area_test_document()
 	html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
