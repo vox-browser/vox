@@ -36,7 +36,7 @@ fn test_native_file_system_entry_registry_caches_actual_file_and_directory_recor
 	assert voidptr(runtime.native_file_system_entry(dir_wrapper)!) == voidptr(directory)
 	entry_record_export(mut runtime, '__entryRecordFile', wrapper)!
 	entry_record_export(mut runtime, '__entryRecordDirectory', dir_wrapper)!
-	assert runtime.evaluate_host(r'(()=>{const a=__entryRecordFile(),b=__entryRecordDirectory(),p=FileSystemEntry.prototype;return a instanceof FileSystemEntry&&b instanceof FileSystemEntry&&Object.getPrototypeOf(a)===p&&Object.getPrototypeOf(b)===p&&a.isFile&&!a.isDirectory&&!b.isFile&&b.isDirectory&&a.name==="n\ud800\u0000\udc00\ud83d\ude00"&&b.name===a.name&&!Reflect.set(a,"name","changed")&&!Reflect.set(b,"isFile",true)&&a.name===b.name&&Object.keys(a).length===0&&Object.getOwnPropertyNames(p).sort().join(",")==="constructor,isDirectory,isFile,name"})()')! == 'true'
+	assert runtime.evaluate_host(r'(()=>{const a=__entryRecordFile(),b=__entryRecordDirectory(),p=FileSystemEntry.prototype;return a instanceof FileSystemEntry&&b instanceof FileSystemEntry&&Object.getPrototypeOf(a)===p&&Object.getPrototypeOf(b)===p&&a.isFile&&!a.isDirectory&&!b.isFile&&b.isDirectory&&a.name==="n\ud800\u0000\udc00\ud83d\ude00"&&a.fullPath==="/"+a.name&&b.name===a.name&&!Reflect.set(a,"name","changed")&&!Reflect.set(b,"isFile",true)&&a.name===b.name&&Object.keys(a).length===0&&Object.getOwnPropertyNames(p).sort().join(",")==="constructor,fullPath,isDirectory,isFile,name"})()')! == 'true'
 	second := entriesapi.FileSystemEntry.create_utf16(.file, name)
 	assert voidptr(second) != voidptr(file)
 	assert runtime.javascript_file_system_entry(second)! != wrapper

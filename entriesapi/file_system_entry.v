@@ -63,3 +63,12 @@ pub fn (entry &FileSystemEntry) name_utf16() libjs.Utf16String {
 	}
 	return libjs.utf16_string_from_utf8_without_validation(entry.name_)
 }
+
+// Drag data store entries belong directly to the root directory.
+pub fn (entry &FileSystemEntry) full_path_utf16() libjs.Utf16String {
+	return libjs.utf16_concat([libjs.utf16_string('/'), entry.name_utf16()])
+}
+
+pub fn (entry &FileSystemEntry) full_path() string {
+	return '/' + entry.name_
+}

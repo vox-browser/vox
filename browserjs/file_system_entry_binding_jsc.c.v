@@ -39,7 +39,7 @@ fn (mut runtime Runtime) install_file_system_entry_binding() ! {
 	if binding.constructor != unsafe { nil } { return }
 	owner := voidptr(&runtime)
 	mut call_arguments := [C.JSContextGetGlobalObject(runtime.context)]
-	for property in ['isFile', 'isDirectory', 'name'] {
+	for property in ['isFile', 'isDirectory', 'name', 'fullPath'] {
 		call_arguments << runtime.make_native_value_host_function('get ' + property, 0,
 			fn [owner, property] (receiver voidptr, _ []voidptr) !voidptr {
 				mut runtime := unsafe { &Runtime(owner) }
@@ -47,6 +47,7 @@ fn (mut runtime Runtime) install_file_system_entry_binding() ! {
 				return match property {
 					'isFile' { C.vox_jsc_JSValueMakeBoolean(runtime.context, entry.is_file()) }
 					'isDirectory' { C.vox_jsc_JSValueMakeBoolean(runtime.context, entry.is_directory()) }
+					'fullPath' { runtime.binding_utf16_string(entry.full_path_utf16())! }
 					else { runtime.binding_utf16_string(entry.name_utf16())! }
 				}
 			})!
