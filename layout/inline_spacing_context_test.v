@@ -82,16 +82,20 @@ fn test_inline_spacing_context_matches_fresh_shaping_for_every_chunk_and_node() 
 
 fn test_inline_spacing_context_preserves_tab_stops_across_forced_breaks() {
  document := dom.Document.create(dom.url_about_blank())
- container, nodes := spacing_context_container(document, ['a\tb\n\tc\t'], [
+ container, _ := spacing_context_container(document, ['a\tb\n\tc\t'], [
   'font:20px/24px SerenityMono;letter-spacing:2px;word-spacing:6px;tab-size:2;white-space-collapse:preserve',
  ])
  items := spacing_context_items(container)
  assert items.len == 7
  assert items[3].type_ == .forced_break
- font := nodes[0].font_for_rendering()
+ // The cascade can select a fallback face for the tab itself.
+ tab_run := items[1].glyph_run or { panic('missing tab run') }
+ font := tab_run.font()
  tab_width := 2 * (f64(font.glyph_width(u32(` `))) + 6 + 2)
- a := platform.shape_text_with_spacing(0, 2, 6, 'a', font, .ltr)
- c := platform.shape_text_with_spacing(0, 2, 6, 'c', font, .ltr)
+ a_run := items[0].glyph_run or { panic('missing first letter') }
+ c_run := items[5].glyph_run or { panic('missing second letter') }
+ a := platform.shape_text_with_spacing(0, 2, 6, 'a', a_run.font(), .ltr)
+ c := platform.shape_text_with_spacing(0, 2, 6, 'c', c_run.font(), .ltr)
  assert f64(a.glyph_run.width()) < tab_width
  assert f64(c.glyph_run.width()) < tab_width
  assert items[1].width == CSSPixels.nearest_value_for(tab_width - items[0].width.to_double())
@@ -118,4 +122,32 @@ fn test_inline_spacing_context_refreshes_for_later_iterators_after_style_change(
  assert resolved_text_spacing_for_node(unsafe { &Node(nodes[0]) }, .letter_spacing).to_double() == 7.5
  gc_collect()
  assert first[0].width.to_double() > 0
+}
+
+fn test_shared_chunk_then_individual_shaping_keeps_fractional_spacing() {
+	document := dom.Document.create(dom.url_about_blank())
+	document.set_font_rendering_policy(.chromium)
+	container, nodes := spacing_context_container(document, ['AB CD\tEF'], [
+		'white-space:pre-wrap;letter-spacing:1.25px;word-spacing:2.5px;tab-size:4',
+	])
+	items := spacing_context_items(container)
+	mut saw_tab := false
+	mut saw_tail := false
+	for item in items {
+		run := item.glyph_run or { continue }
+		for glyph in run.glyphs_ {
+			if glyph.code_point == u32(`\t`) {
+				saw_tab = true
+				assert !glyph.should_paint
+			}
+			if glyph.code_point == u32(`E`) {
+				assert saw_tab
+				saw_tail = true
+				expected := platform.shape_text_with_spacing(0, 1.25, 2.5, 'EF', run.font(), .ltr)
+				assert glyph.advance == expected.glyph_run.glyphs_[0].advance
+			}
+		}
+	}
+	assert saw_tail
+	assert nodes[0].text_for_rendering() == 'AB CD\tEF'
 }

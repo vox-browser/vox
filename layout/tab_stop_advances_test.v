@@ -41,11 +41,11 @@ fn tab_stop_close(actual f64, expected f64) bool {
 // tabs were stripped from the glyph run (it held only X, offset by 2W).
 fn test_leading_tabs_become_non_painting_spacer_glyphs() {
 	document := dom.Document.create(dom.url_about_blank())
-	items, node := tab_stop_items(document, '\t\tX', '4')
-	font := node.font_for_rendering()
-	tab_width := 4 * f64(font.glyph_width(u32(` `)))
+	items, _ := tab_stop_items(document, '\t\tX', '4')
 	assert items.len == 1
 	run := items[0].glyph_run or { panic('glyph run') }
+	// A fallback face can supply the tab instead of the node's default font.
+	tab_width := 4 * f64(run.font().glyph_width(u32(` `)))
 	assert run.glyphs_.len == 3
 	for index in 0 .. 2 {
 		glyph := run.glyphs_[index]
@@ -65,14 +65,14 @@ fn test_leading_tabs_become_non_painting_spacer_glyphs() {
 // The font may fall back to a proportional face, so "a" is measured.
 fn test_each_tab_advances_to_its_own_next_stop() {
 	document := dom.Document.create(dom.url_about_blank())
-	items, node := tab_stop_items(document, 'a\t\tX', '4')
-	font := node.font_for_rendering()
-	tab_width := 4 * f64(font.glyph_width(u32(` `)))
+	items, _ := tab_stop_items(document, 'a\t\tX', '4')
 	assert items.len == 2
 	a_width := items[0].width.to_double()
-	assert a_width > 0 && a_width < tab_width
 	run := items[1].glyph_run or { panic('glyph run') }
+	// A fallback face can supply the tab instead of the node's default font.
+	tab_width := 4 * f64(run.font().glyph_width(u32(` `)))
 	assert run.glyphs_.len == 3
+	assert a_width > 0 && a_width < tab_width
 	assert tab_stop_close(run.glyphs_[0].advance, tab_width - a_width)
 	assert tab_stop_close(run.glyphs_[1].advance, tab_width)
 	assert tab_stop_close(a_width + run.glyphs_[2].position.x, 2 * tab_width)

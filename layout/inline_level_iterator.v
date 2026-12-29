@@ -713,7 +713,6 @@ fn (mut iterator InlineLevelIterator) generate_next_item() ?InlineLevelItem {
 					length_in_node: chunk.length
 				}
 			}
-			computed := text_node.Node.computed_values()
 			// Item generation is synchronous. Resolve immutable text-node spacing
 			// once for this context, after preserved-break-only chunks return.
 			if !context.spacing_resolved {
@@ -727,7 +726,7 @@ fn (mut iterator InlineLevelIterator) generate_next_item() ?InlineLevelItem {
 			mut x := 0.0
 			mut tab_advances := []f32{}
 			if chunk.has_breaking_tab {
-				tab_size := computed.tab_size()
+				tab_size := text_node.Node.computed_values().tab_size()
 				tab_width := if tab_size.is_length {
 					resolve_font_dependent_length_for_node(unsafe { &Node(text_node) }, tab_size.length).to_double()
 				} else {
