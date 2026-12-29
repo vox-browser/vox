@@ -145,6 +145,12 @@ fn test_cyrillic_context_shaping_retains_hyphen_kerning_through_utf16_chunks() {
 	assert chunks.len > 2
 	assert chunks[0].view == 'Что-'
 	iterator := InlineLevelIterator{}
+	// A single multibyte chunk cannot form a shared run, even when the
+	// underlying text node contains more text. The complete list still can.
+	for count in 0 .. 2 {
+		assert iterator.chromium_single_script_context_run(text_node, chunks[..count]) == none
+		assert iterator.chromium_segmented_context_runs(text_node, chunks[..count]).len == 0
+	}
 	run := iterator.chromium_single_script_context_run(text_node, chunks) or { panic('context missing') }
 	font := chunks[0].font
 	whole := platform.shape_text(0, 0, text_node.text_for_rendering(), font, .ltr)

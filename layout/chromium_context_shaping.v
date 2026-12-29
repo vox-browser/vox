@@ -1,6 +1,10 @@
 module layout
 
+import os
 import platform
+
+const skip_short_shaping_context = os.getenv('VOX_SKIP_SHORT_SHAPING_CONTEXT') != '0'
+const trace_short_shaping_context = os.getenv('VOX_TRACE_SKIP_SHORT_SHAPING_CONTEXT') == '1'
 
 struct ChromiumTextContextRun {
 	start int
@@ -21,6 +25,7 @@ mut:
 // "N. America" or "Что-то" as independent chunks loses their boundary kerning.
 fn (iterator &InlineLevelIterator) chromium_single_script_context_run(text_node &TextNode,
 	chunks []TextNodeChunk) ?&platform.GlyphRun {
+	if skip_short_shaping_context && chunks.len < 2 { return none }
 	return iterator.chromium_context_run_for_text(text_node, chunks,
 		text_node.text_for_rendering(), 0)
 }
@@ -253,6 +258,12 @@ fn (iterator &InlineLevelIterator) shape_chunk_text_for_layout(text_node &TextNo
 fn (iterator &InlineLevelIterator) chromium_segmented_context_runs(text_node &TextNode,
 	chunks []TextNodeChunk) []ChromiumTextContextRun {
 	mut runs := []ChromiumTextContextRun{}
+	// Every segment is a subset of chunks and requires at least two.
+	// Avoid UTF-16 conversion and script itemization when none can qualify.
+	if skip_short_shaping_context && chunks.len < 2 {
+		if trace_short_shaping_context { eprintln('VOX_SKIP_SHORT_SHAPING_CONTEXT ${chunks.len}') }
+		return runs
+	}
 	text := text_node.text_for_rendering()
 	units := if text.is_ascii() { []u16{} } else { utf16_code_units_for_line_box(text) }
 	scripts := chromium_context_chunk_scripts(chunks)
