@@ -9381,3 +9381,85 @@ test exits 0). The exact AST rerun had identical per-case results, exit
 1. No browser timings above are attributed to the rollback. Local
 receipts are `docs/performance/github-libjs-20261229-1744.json` and
 `docs/performance/github-libjs-20261229-1744-quiet.json`.
+
+### Tab style lookup and deferred spacing experiment (2026-12-29)
+
+The shared run already incorporates letter and word spacing. The experiment resolved
+these again only when a tab stop or an individually shaped chunk needs
+them. Both settings read tab size only for preserved tabs. The paired control restores
+eager spacing resolution. Both settings use the same tab-size lookup
+and shared slice helper, so their difference isolates spacing timing.
+
+V 0.5.3 b8ab354 with guarded `v -memory-limit 10G -enable-globals -cc
+clang -cflags -O0 -w -n -nocache` and the repository module path built
+inline_spacing_context. The forced-break test initially failed under
+both settings (runtime guards 1). The expected width used the node's
+first available font, which differed from the tab's selected font.
+Using the selected faces for the tab and letter metrics retained exact
+width checks. With that correction and a mixed shared-text and tab
+regression, both settings passed under default GC and `-gc none`
+(compile and 3 GiB runtime guards 0).
+
+The shared 33-unit parallel production build at `e4c2b9046` included
+the pending change (dirty input hash `9635a2aa3bdf38d1`, executable
+`521de9f3c1f50a05`). Native libraries, Brave, replay and references
+matched the preceding comparison. Fresh private profiles and HTTP
+caches, retained OS caches, scripts on, 1024 × 768 at 1× with one
+second to settle. The diagnostic counted 39,165 chunks emitted before
+per-node spacing resolution. Multiple chunks can share one lookup.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_LAZY_CHUNK_SPACING=0`
+
+| Setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 5980, 5177, 5225, 4746, 4877, 4727, 5054 | 29932407404, 28516771837, 28174573523, 28012882183, 28141839938, 28350104774, 28269663874 | 5130, 4524, 4586, 4236, 4291, 4336, 4342 |
+| control | 5548, 5340, 4867, 4880, 4725, 4725, 4465 | 29194277036, 28393495487, 28245036840, 28249904484, 27868148152, 28086402501, 27648403345 | 4936, 4577, 4266, 4320, 4215, 4208, 4124 |
+
+The candidate won two pairs. Median elapsed time increased from 4867
+to 5054 ms. Median process CPU rose from 4266 to 4342 ms and observed
+instructions from 28,245,036,840 to 28,269,663,874. Load ranged from
+49 to 89 on 18 CPUs. All 14 PNGs matched. The separate diagnostics
+recorded LibJS generations 1231 and 1243 with no JSC context or native
+hits. Control showed zero chunks before spacing resolution.
+
+Dropped deferred spacing. Kept the computed-style lookup for tab size
+inside the preserved-tab branch. This removes an unconditional ancestor
+lookup for ordinary chunks. Both settings included it, so no speed
+change can be attributed to that edit.
+
+The following browser comparison used the experimental build before
+removing deferred spacing. `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7 --timeout 180` measured fresh launch to
+PNG including startup and window setup. Vox includes audit and teardown,
+Brave ends at CDP delivery before audit and teardown. Process-tree
+instruction samples are lower bounds excluding GPU and external services.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 5042, 5538, 5169, 5938, 7007, 5336, 4703 | 28196315284, 28446152658, 28018498906, 28784721421, 28103433947, 28582922440, 27858647202 | 1, 1, 1, 1, 0, 1, 0 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 6149, 6751, 2962, 4098, 34872, 5285, 2943 | 18382080468, 18456711311, 17834993353, 17945062515, 18858548374, 17495262879, 18642255191 | 1, 2, 2, 1, 0, 0, 1 | 0, 0, 0, 0, 2, 0, 0 |
+
+The experimental Vox build won three pairs. Medians were 5336 ms for
+Vox and 5285 ms for Brave. Median observed instructions were
+28,196,315,284 and 18,382,080,468. Highest Vox over lowest Brave was
+2.381 for time and 1.645 for observed instructions. Load ranged from
+82 to 100. All 14 content audits passed. The Vox audits confirmed
+LibJS execution without JSC. Brave's fifth process exited 2 after a
+teardown watchdog. Vox missed its reference by 67,316 pixels and Brave
+by 76,880–76,889. Comparison exit 1, other benchmark drivers and guard
+0. No performance acceptance.
+
+Live GitHub showed 36 rows, 54 commit links, latest commit and README
+with generation 1049, 75 LibJS modules, zero native hits, no JSC
+context and zero reported errors. SVG passed 10/10 (driver and guard
+0). Smoke passed 8/11 (driver and guard 1), retaining inline-node,
+ordered-list and text-decorations failures. Local evidence is in
+`docs/performance/github-libjs-20261229-2016.json`.
+
+The retained change in `ef5f0a8b9` passed inline_spacing_context under default
+GC and no GC, and chromium_context_shaping under default GC. Two
+tab_stop_advances assertions initially failed (runtime guard 1) for the
+same first-available font assumption. Computing expected stops with the
+selected tab face kept the existing tolerances and passed all four
+cases. All final guards and tests exited zero. No browser timing above
+measures the final code in isolation.
