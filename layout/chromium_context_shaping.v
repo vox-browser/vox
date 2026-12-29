@@ -3,7 +3,8 @@ module layout
 import os
 import platform
 
-const direct_chunk_compare = os.getenv('VOX_DIRECT_CHUNK_COMPARE') != '0'
+// Opt in for comparisons. GitHub used more process CPU despite fewer copies.
+const direct_chunk_compare = os.getenv('VOX_DIRECT_CHUNK_COMPARE') == '1'
 const trace_direct_chunk_compare = os.getenv('VOX_TRACE_DIRECT_CHUNK_COMPARE') == '1'
 const skip_short_shaping_context = os.getenv('VOX_SKIP_SHORT_SHAPING_CONTEXT') != '0'
 const trace_short_shaping_context = os.getenv('VOX_TRACE_SKIP_SHORT_SHAPING_CONTEXT') == '1'
