@@ -5,8 +5,6 @@ import os
 import painting
 import platform
 
-const retain_coordinate_lookups = os.getenv('VOX_RETAIN_COORDINATE_LOOKUPS') == '1'
-const trace_direct_coordinates = os.getenv('VOX_TRACE_DIRECT_COORDINATES') == '1'
 const retain_svg_ancestor_walks = os.getenv('VOX_RETAIN_SVG_ANCESTOR_WALKS') == '1'
 const svg_ancestor_diagnostics = os.getenv('VOX_SVG_ANCESTOR_DIAGNOSTICS') == '1'
 
@@ -39,7 +37,6 @@ mut:
 	// Sequential paths and clips share the outer SVG's ancestor walk.
 	svg_origin_parent voidptr = unsafe { nil }
 	svg_origin_adjustment painting.Point
-	direct_hits int
 	svg_walk_hits int
 	empty_containers int
 	lines_without_pieces int
@@ -74,9 +71,6 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 
 fn (scope PaintCoordinateScope) finish() {
 	mut state := unsafe { &LayoutState(scope.state) }
-	if trace_direct_coordinates && state.paint_coordinates_ != unsafe { nil } {
-		eprintln('Vox direct coordinate hits=${state.paint_coordinates_.direct_hits}')
-	}
 	if inline_skip_diagnostics && state.paint_coordinates_ != unsafe { nil } {
 		eprintln('Vox inline projection skipped containers=${state.paint_coordinates_.empty_containers} lines=${state.paint_coordinates_.lines_without_pieces}')
 	}
