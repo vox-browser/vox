@@ -659,7 +659,7 @@ pub fn (mut model HTMLInputElementModel) set_value(value string) ! {
 	model.value_last_changed_by_user_edit_ = false
 	model.text_control.dirty_value_flag = true
 	model.text_control.set_relevant_value(model.value_)
-	if old != model.value_ && model.selection_or_range_applies() {
+	if old != model.value_ && model.has_selectable_text() {
 		length := u32(form_string_to_utf16(model.value_).len)
 		model.text_control.set_the_selection_range(length, length, .none, .value_change)
 	}

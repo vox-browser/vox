@@ -3497,31 +3497,68 @@ fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowR
 		}
 	}
 	mut builder := strings.new_builder(0)
-	write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
+	mut stack := []HTMLSerializationFrame{}
+	mut buffers := []strings.Builder{}
+	begin_html_container(mut builder, mut stack, node, serializable_shadow_roots, shadow_roots, mode)
+	for stack.len > 0 {
+		index := stack.len - 1
+		parent := stack[index].parent
+		if stack[index].next_child == parent.children.len {
+			frame := stack.pop()
+			if frame.end_tag.len > 0 {
+				builder.write_string('</')
+				builder.write_string(frame.end_tag)
+				builder.write_string('>')
+			}
+			if separate_html_buffers && frame.own_buffer {
+				value := builder.str()
+				builder = buffers.pop()
+				builder.write_string(value)
+			}
+			continue
+		}
+		child := parent.children[stack[index].next_child]
+		stack[index].next_child++
+		if value := serialized_html_leaf(child) {
+			builder.write_string(value)
+		} else {
+			before := stack.len
+			if separate_html_buffers {
+				buffers << builder
+				builder = strings.new_builder(0)
+			}
+			begin_html_container(mut builder, mut stack, child, serializable_shadow_roots, shadow_roots, .outer)
+			if separate_html_buffers {
+				if stack.len > before {
+					stack[before].own_buffer = true
+				} else {
+					value := builder.str()
+					builder = buffers.pop()
+					builder.write_string(value)
+				}
+			}
+		}
+	}
 	return builder.str()
 }
 
-fn append_html_node(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
-	if separate_html_buffers {
-		builder.write_string(serialize_html_node(node, serializable_shadow_roots, shadow_roots, mode))
-	} else if value := serialized_html_leaf(node) {
-		builder.write_string(value)
-	} else {
-		write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
-	}
+// Keep one frame per ancestor, independent of the number of siblings. A host's
+// shadow template is pushed after its light children so it is emitted first.
+struct HTMLSerializationFrame {
+	parent &Node
+	end_tag string
+mut:
+	next_child int
+	own_buffer bool
 }
 
-fn write_html_container(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
+fn begin_html_container(mut builder strings.Builder, mut stack []HTMLSerializationFrame, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
 	if element := node.as_element() {
+		mut end_tag := ''
 		if mode == .outer {
-			tag_name := serialize_element_start_tag(mut builder, element)
+			end_tag = serialize_element_start_tag(mut builder, element)
 			if element.serializes_as_void() { return }
 			if trace_html_buffers && !separate_html_buffers { eprintln('Vox shared HTML element') }
-			append_html_node(mut builder, node, serializable_shadow_roots, shadow_roots, .inner)
-			builder.write_string('</')
-			builder.write_string(tag_name)
-			builder.write_string('>')
-			return
 		}
 
 		actual_node := if element.is_html_element() && element.local_name() == 'template' {
@@ -3530,6 +3567,7 @@ fn write_html_container(mut builder strings.Builder, node &Node, serializable_sh
 		} else {
 			node
 		}
+		stack << HTMLSerializationFrame{parent: actual_node, end_tag: end_tag}
 
 		if shadow_root := element.shadow_root() {
 			mut explicitly_included := false
@@ -3559,19 +3597,12 @@ fn write_html_container(mut builder strings.Builder, node &Node, serializable_sh
 					builder.write_string(' shadowrootcustomelementregistry=""')
 				}
 				builder.write_string('>')
-				append_html_node(mut builder, shadow_root_as_node(shadow_root), serializable_shadow_roots, shadow_roots, .inner)
-				builder.write_string('</template>')
+				stack << HTMLSerializationFrame{parent: shadow_root_as_node(shadow_root), end_tag: 'template'}
 			}
-		}
-
-		for child in actual_node.children {
-			append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
 		}
 		return
 	}
-	for child in node.children {
-		append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
-	}
+	stack << HTMLSerializationFrame{parent: node}
 }
 
 fn html_parser_serialize_html_fragment(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, fragment_serialization_mode FragmentSerializationMode) string {

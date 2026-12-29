@@ -93,3 +93,28 @@ fn test_fragment_single_text_shortcut_respects_template_and_serializable_shadow_
 	assert host.inner_html()! == 'light'
 	assert host.get_html(GetHTMLOptions{serializable_shadow_roots: true})! == '<template shadowrootmode="open" shadowrootserializable="">shadow</template>light'
 }
+
+// Ladybird ea58ced171ff93b774680f5099dd78201bb3eea9.
+fn test_deep_detached_html_serialization_keeps_the_innermost_leaf_and_closing_tags() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	root := document.create_element_ns(namespace_html_uri, 'div')!
+	mut leaf := root.as_node()
+	// Link the detached fixture directly to avoid quadratic insertion checks.
+	depth := if separate_html_buffers { 64 } else { 16384 }
+	for _ in 0 .. depth {
+		mut child := document.create_element_ns(namespace_html_uri, 'i')!.as_node()
+		child.parent_ = leaf
+		child.index_in_parent_ = 0
+		leaf.children << child
+		leaf = child
+	}
+	mut text := document.create_text_node('&').as_node()
+	text.parent_ = leaf
+	text.index_in_parent_ = 0
+	leaf.children << text
+	expected := '<i>'.repeat(depth) + '&amp;' + '</i>'.repeat(depth)
+	assert root.inner_html()! == expected
+	assert root.outer_html()! == '<div>' + expected + '</div>'
+}
