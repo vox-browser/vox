@@ -210,6 +210,13 @@ fn blur_resize_axis(length i32, scale f32, extent f32, origin i32) (f32, f32) {
 	return inverse + offset, far + offset
 }
 
+// Keep the rounding of the forward transform before inverting it.
+fn blur_resize_span(length i32, current f32, next f32, extent f32) f32 {
+	half := f32(length) * .5
+	forward := (half * next) / (half * current)
+	return extent * (f32(1) / forward)
+}
+
 // The centered grid can include a partial texel beyond each ink edge.
 // Map the whole padded texture back to device space and round outwards
 // before clipping the next wide blur's input to its tile.
@@ -228,10 +235,7 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 	cy := f32(stage.ink_y) + f32(stage.ink_height) * .5
 	mut x, mut y := cx, cy
 	mut current := f32(1)
-	// A fractional first resize draws inside a transparent one-texel
-	// frame. Half-size steps already sample exact texel boundaries.
-	framed := passes.len == 0 && steps == 1 && scale != .5
-	border := if framed { i32(1) } else { i32(0) }
+	mut border := i32(0)
 	for steps > 0 {
 		next := if steps > 1 { current * f32(.5) } else { scale }
 		ratio := current / next
@@ -241,7 +245,19 @@ fn append_wide_blur(mut passes []C.VoxBlurPass, stage ColorBlurStage, count i32,
 		ny := blur_grid_half_extent(stage.ink_height, next)
 		mut mapping := [ratio, ratio, x - nx * ratio, y - ny * ratio]!
 		mut subset := [4]i32{}
-		if framed {
+		// Only the final fractional resize needs a framed draw. Earlier
+		// half-size steps already sample exact texel boundaries.
+		framed := steps == 1 && ratio != 2 && (passes.len == 0 || current != 1)
+		if framed { border = 1 }
+		if framed && current != 1 {
+			// The preceding grid is centered on the original ink, even
+			// when it includes a partial texel on either side. Interpolate
+			// between its two edges in framed texture coordinates.
+			subset[0], subset[1] = border, border
+			dx := blur_resize_span(stage.ink_width, current, next, nx)
+			dy := blur_resize_span(stage.ink_height, current, next, ny)
+			mapping = [x + 1 - dx, y + 1 - dy, x + 1 + dx, y + 1 + dy]!
+		} else if framed {
 			subset[0] = rows.subset_offset[0] + border
 			subset[1] = rows.subset_offset[1] + border
 			left, right := blur_resize_axis(stage.ink_width, next, nx, subset[0])

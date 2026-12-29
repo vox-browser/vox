@@ -811,6 +811,14 @@ fn test_nearly_integral_blur_grid_keeps_the_translated_shadow_aligned() {
 		[[672, 374, 154, 158, 202], [672, 375, 153, 157, 201], [673, 375, 149, 154, 204]])
 }
 
+fn test_fractional_resize_after_halving_preserves_shadow_and_foreground_colors() {
+	// Chromium 157, opacity and contrast before the two-step blur.
+	check_split_blur_shadow(369, 343, 63, 65, 12.03125, 48, 178,
+		[[411, 343, 228, 163, 129], [385, 344, 155, 158, 201]])
+	check_split_blur_shadow(671, 343, 99, 65, 12.03125, 48, 0,
+		[[725, 343, 231, 177, 149], [714, 344, 187, 173, 188]])
+}
+
 fn test_fractional_resize_preserves_the_shared_shadow_crop_origin() {
 	// Chromium 157. At the first tile boundary the foreground starts
 	// 12 pixels below the mask input. Rebasing it lowers green to 208.

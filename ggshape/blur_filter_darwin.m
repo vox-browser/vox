@@ -203,11 +203,14 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
   if (!src || !dst || sw <= 0 || sh <= 0 || sw > 16384 || sh > 16384 ||
       pitch < sw * channels || length < 1)
     return 0;
+  bool needs_resize = false;
   for (int i = 0; i < length; i++) {
     VoxBlurPass *pass = &passes[i];
-    if (pass->direction == VOX_BLUR_RESIZE &&
-        (i != 0 || channels != 4 || length == 1 || pass->count != 0 ||
-         pass->width <= 2 || pass->height <= 2)) return 0;
+    if (pass->direction == VOX_BLUR_RESIZE) {
+      if (channels != 4 || i + 1 == length || pass->count != 0 ||
+          pass->width <= 2 || pass->height <= 2) return 0;
+      needs_resize = true;
+    }
     if (pass->matrix_count < 0 || pass->matrix_count > 15 ||
         (pass->matrix_count && (!pass->matrices || channels != 4))) return 0;
     if (pass->width <= 0 || pass->height <= 0 || pass->width > 16384 ||
@@ -236,7 +239,7 @@ static int vox_filter_passes(uint8_t *src, int sw, int sh, int pitch, uint8_t *d
 #endif
     if (!render && !vox_shadow_pipeline && !vox_shadow_make_pipeline(VoxCompute)) return 0;
     if (backdrop && !vox_blur_composite_pipeline && !vox_shadow_make_pipeline(VoxComposite)) return 0;
-    if (passes[0].direction == VOX_BLUR_RESIZE && !vox_blur_resize_pipeline &&
+    if (needs_resize && !vox_blur_resize_pipeline &&
         !vox_shadow_make_pipeline(VoxResize)) return 0;
     MTLPixelFormat format = channels == 1 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm;
     MTLTextureDescriptor *sd = [MTLTextureDescriptor

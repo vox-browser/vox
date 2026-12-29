@@ -180,6 +180,17 @@ fn test_fractional_resize_interpolates_across_both_triangles() {
 	// Rounding the far endpoint before the inverse scale yields 128.
 	assert document_color_blur(src.data, 160, 104, 640, dst.data, 5.015625, 31, 20, 99, 65) == 1
 	assert dst[(52 * 160 + 64) * 4 + 2] == 127
+	// Chromium 157 over #fea. This radius halves the source before
+	// the fractional resize. A direct affine sample gives green 227
+	// and 219 on opposite sides of the reduced quad.
+	bg := [u8(255), 238, 170, 255]!
+	backdrop := []u8{len: src.len, init: bg[index % 4]}
+	assert document_color_blur(src.data, 160, 104, 640, dst.data, 12.03125, 31, 20, 99, 65,
+		backdrop: backdrop.data
+		backdrop_pitch: 640
+	) == 1
+	assert dst[(21 * 160 + 112) * 4 + 1] == 229
+	assert dst[(42 * 160 + 111) * 4 + 1] == 221
 }
 
 fn test_color_blur_rounds_each_resize_from_the_original_extent() {
