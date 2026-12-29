@@ -708,9 +708,12 @@ pub fn set_sec_fetch_dest_header(mut request Request) {
 }
 
 pub fn set_sec_fetch_mode_header(mut request Request) {
+	// Hyperlink downloads advertise a navigation without changing the actual
+	// request mode or its cross-origin credentials policy.
+	is_download := if initiator := request.initiator { initiator == .download } else { false }
 	request.header_list.append(http.Header{
 		name:  'Sec-Fetch-Mode'
-		value: request_mode_to_string(request.mode)
+		value: request_mode_to_string(if is_download { Mode.navigate } else { request.mode })
 	})
 }
 

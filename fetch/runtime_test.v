@@ -269,6 +269,17 @@ fn test_abort_fetch_cancels_the_infrastructure_request_body_stream() {
 	assert response_object.body_mixin().body? == response_body
 }
 
+fn test_hyperlink_download_advertises_navigation_without_changing_fetch_mode() {
+	mut request := Request.create()
+	request.url_list = [dom.URL{ value: 'https://example.test/download' }]
+	request.initiator = .download
+	append_fetch_metadata_headers_for_request(mut request)
+	assert request.header_list.get('Sec-Fetch-Mode')? == 'navigate'
+	assert request.header_list.get('Sec-Fetch-Dest')? == 'empty'
+	assert request.mode == .no_cors
+	assert request.credentials_mode == .same_origin
+}
+
 fn test_cors_tao_and_fetch_metadata_headers() {
 	mut request := Request.create()
 	request.url_list = [dom.URL{value: 'https://example.test/a'}]
