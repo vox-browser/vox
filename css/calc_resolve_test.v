@@ -338,24 +338,19 @@ fn test_property_calculation_context_and_top_level_range_clamping() {
 }
 
 fn test_value_parsing_context_stack_controls_nested_calculations() {
-	// Function contexts override the outer property context. Filter amounts use
-	// the same ranges as C++, so a calculated opacity is clamped at one.
-	filter_value := parse_css_value_logic(.filter, 'opacity(calc(2))') or {
-		panic('calculated filter amount did not parse')
+	// Bounded filter amounts are clamped during absolutization (fc5dae8615df).
+	// A nested calculation keeps its full value until that step.
+	for source, expected in {'opacity(calc(2))': '1', 'opacity(calc(-1))': '0',
+		'opacity(calc(0.5))': '0.5', 'brightness(calc(2))': '2'} {
+		filter_value := parse_css_value_logic(.filter, source) or { panic(source) }
+		assert filter_value is FilterValueListStyleValue
+		operations := (filter_value as FilterValueListStyleValue).filter_value_list()
+		assert operations.len == 1
+		assert (operations[0] as FilterOperationColor).amount is CalculatedStyleValue
+		computed := filter_value.absolutized(ComputationContext{})
+		filters := (computed as FilterValueListStyleValue).filter_value_list()
+		assert (filters[0] as FilterOperationColor).amount.serialize(.normal) == expected, source
 	}
-	assert filter_value is FilterValueListStyleValue
-	operations := (filter_value as FilterValueListStyleValue).filter_value_list()
-	assert operations.len == 1
-	assert operations[0] is FilterOperationColor
-	amount := (operations[0] as FilterOperationColor).amount
-	assert amount is CalculatedStyleValue
-	amount_calc := amount as CalculatedStyleValue
-	amount_range := amount_calc.calculation_context.accepted_type_ranges[.number] or {
-		panic('filter function calculation range was not inherited from its function context')
-	}
-	assert amount_range.min == 0
-	assert amount_range.max == 1
-	assert approx(amount_calc.resolve_number(CalculationResolutionContext{})?, 1)
 
 	// C++ permits calculated cubic-bezier coordinates and attaches the [0, 1]
 	// X-coordinate range instead of rejecting non-literal coordinates.
