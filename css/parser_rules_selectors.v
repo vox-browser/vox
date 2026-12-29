@@ -4621,6 +4621,7 @@ fn arbitrary_arguments_as_if_args(arguments ArbitrarySubstitutionFunctionArgumen
 
 enum AttrSyntaxKind {
 	omitted
+	invalid
 	raw_string
 	number
 	unit
@@ -4691,6 +4692,11 @@ fn replace_an_attr_function(element ?dom.AbstractElement, mut guarded_contexts G
 	attribute_name = first_argument_tokens.consume_a_token().token().ident()
 	first_argument_tokens.discard_whitespace()
 
+	// Only an omitted type gets the implicit empty-string fallback. A written
+	// type must parse successfully, even when the attribute is missing.
+	if first_argument_tokens.has_next_token() {
+		syntax.kind = .invalid
+	}
 	// <attr-type> = type( <syntax> ) | raw-string | number | <attr-unit>
 	if first_argument_tokens.next_token().is(.ident) {
 		syntax_ident := first_argument_tokens.next_token().token().ident()

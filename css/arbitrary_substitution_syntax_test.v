@@ -13,6 +13,21 @@ fn test_property_parser_validates_substitution_function_argument_grammar() {
 	}
 }
 
+fn test_attr_invalid_written_type_does_not_get_the_omitted_type_fallback() {
+	omitted := substitute_arbitrary_substitution_functions(
+		parse_component_values_for_value_logic('attr(data-x)'), none)
+	assert omitted.len == 1 && omitted[0].is(.string)
+	assert omitted[0].token().string_value() == ''
+	for type_ in ['string', 'type(<unknown-type>)', '10px', 'number extra'] {
+		invalid := substitute_arbitrary_substitution_functions(
+			parse_component_values_for_value_logic('attr(data-x ${type_})'), none)
+		assert contains_guaranteed_invalid_value(invalid), type_
+		fallback := substitute_arbitrary_substitution_functions(
+			parse_component_values_for_value_logic('attr(data-x ${type_},ok)'), none)
+		assert fallback.len == 1 && fallback[0].is_ident('ok'), type_
+	}
+}
+
 fn test_universal_syntax_validates_substitution_function_argument_grammar() {
 	universal := SyntaxNode.create_universal()
 	assert parse_with_a_syntax(parse_component_values_for_value_logic('var(--fallback)'), universal).type_() == .unresolved
