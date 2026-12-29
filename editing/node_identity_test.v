@@ -65,3 +65,25 @@ fn test_visible_sibling_scan_stops_at_the_actual_block() {
 	assert has_sibling_toward(last, block.as_node(), .backward)
 	assert !has_sibling_toward(last, block.as_node(), .forward)
 }
+
+fn test_partial_text_boundaries_exclude_wrappers_but_include_selected_text() {
+	mut document := dom.Document.create_for_fragment_parsing()
+	defer { document.finalize() }
+	outer := document.create_element('p') or { panic(err) }
+	inner := document.create_element('span') or { panic(err) }
+	mut parent := outer.as_node()
+	mut wrapper := inner.as_node()
+	text := document.create_text_node('abc').as_node()
+	parent.append_child(wrapper) or { panic(err) }
+	wrapper.append_child(text) or { panic(err) }
+	mut range_ := document.create_range()
+	for offsets in [[0, 2], [1, 3], [0, 3]] {
+		range_.set_start(text, offsets[0]) or { panic(err) }
+		range_.set_end(text, offsets[1]) or { panic(err) }
+		assert is_effectively_contained_in_range(text, range_)
+		whole := offsets[0] == 0 && offsets[1] == 3
+		assert is_effectively_contained_in_range(wrapper, range_) == whole
+		assert is_effectively_contained_in_range(parent, range_) == whole
+	}
+	assert !is_formattable_node(wrapper)
+}

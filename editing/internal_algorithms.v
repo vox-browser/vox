@@ -572,23 +572,24 @@ pub fn is_effectively_contained_in_range(node &dom.Node, range_ &dom.Range) bool
 	if !node.has_children() {
 		return false
 	}
-	for child in node.children_as_vector() {
-		if !is_effectively_contained_in_range(child, range_) {
-			return false
-		}
-	}
 
 	// and either range's start node is not a descendant of node or is not a Text node or range's start offset is zero;
 	start_node := range_.start_container()
-	if start_node.is_descendant_of(node) && start_node.is_text() && range_.start_offset() != 0 {
+	if start_node.is_text() && range_.start_offset() != 0 && start_node.is_descendant_of(node) {
 		return false
 	}
 
 	// and either range's end node is not a descendant of node or is not a Text node or range's end offset is its end
 	// node's length.
 	end_node := range_.end_container()
-	if end_node.is_descendant_of(node) && end_node.is_text() && range_.end_offset() != end_node.length() {
+	if end_node.is_text() && range_.end_offset() != end_node.length() && end_node.is_descendant_of(node) {
 		return false
+	}
+
+	for child in node.children_as_vector() {
+		if !is_effectively_contained_in_range(child, range_) {
+			return false
+		}
 	}
 
 	return true
@@ -677,8 +678,8 @@ pub fn is_extraneous_line_break(node &dom.Node) bool {
 // https://w3c.github.io/editing/docs/execCommand/#formattable-node
 pub fn is_formattable_node(node &dom.Node) bool {
 	// A formattable node is an editable visible node that is either a Text node, an img, or a br.
-	return node.is_editable() && is_visible_node(node)
-		&& (node.is_text() || node.is_html_image_element() || node.is_html_br_element())
+	return (node.is_text() || node.is_html_image_element() || node.is_html_br_element())
+		&& node.is_editable() && is_visible_node(node)
 }
 
 // https://w3c.github.io/editing/docs/execCommand/#in-the-same-editing-host
