@@ -1045,3 +1045,16 @@ fn test_font_percentage_longhand_reuse_retains_current_sources() {
 		assert !computer.restore_computed_longhands(changed, current, mut restored)
 	}
 }
+
+fn test_inherited_keyword_matches_typed_payload_after_wrapper_mutation() {
+	mut box := &TypedStyleValueBox{value: StyleValue(KeywordStyleValue.create(.auto))}
+	value := &dom.StyleValue{css_value_handle: voidptr(box)}
+	assert inherited_keyword_matches(value, .auto)
+	assert !inherited_keyword_matches(value, .none_)
+	box.value = StyleValue(KeywordStyleValue.create(.none_))
+	assert !inherited_keyword_matches(value, .auto)
+	box.value = StyleValue(StringStyleValue.create('auto'))
+	assert !inherited_keyword_matches(value, .auto)
+	assert !inherited_keyword_matches(&dom.StyleValue{}, .auto)
+	assert !inherited_keyword_matches(unsafe { nil }, .auto)
+}

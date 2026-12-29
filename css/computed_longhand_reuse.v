@@ -129,8 +129,27 @@ struct ComputedLonghandReuseKey {
 	hash                 u64
 }
 
+const general_parent_keywords = os.getenv('VOX_GENERAL_PARENT_KEYWORDS') == '1'
+const trace_parent_keywords = os.getenv('VOX_TRACE_PARENT_KEYWORDS') == '1'
+
+// Inherited keywords always have semantic equality. Retain their original
+// wrapper as well as the frozen enum so in-place mutation still rejects a hit.
+struct InheritedKeywordInput {
+	value &dom.StyleValue
+	index int
+	keyword Keyword
+}
+
+@[inline]
+fn inherited_keyword_matches(value &dom.StyleValue, keyword Keyword) bool {
+	if value == unsafe { nil } || value.css_value_handle == unsafe { nil } { return false }
+	typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+	return typed.value is KeywordStyleValue && typed.value.keyword_ == keyword
+}
+
 @[heap]
 struct ComputedLonghandReuseEntry {
+	parent_keywords []InheritedKeywordInput
 	key           ComputedLonghandReuseKey
 	parent_inputs []ComputedLonghandReuseInput
 	inputs        []ComputedLonghandReuseInput
@@ -643,6 +662,18 @@ fn (s &StyleComputer) restore_computed_longhands(key ComputedLonghandReuseKey,
 	if s.longhand_reuse_cache_ == unsafe { nil } { return false }
 	entry := s.longhand_reuse_cache_.entries[key.hash] or { return false }
 	if !computed_longhand_reuse_keys_equal(key, &entry.key) { return false }
+	for input in entry.parent_keywords {
+		if !inherited_keyword_matches(input.value, input.keyword) { return false }
+		current := key.parent.raw_property_at_index(input.index)
+		if voidptr(current) != voidptr(input.value) {
+			if !inherited_keyword_matches(current, input.keyword) { return false }
+		} else if longhand_input_check_diagnostics {
+			longhand_reused_input_checks++
+		}
+	}
+	if trace_parent_keywords && entry.parent_keywords.len > 0 {
+		eprintln('Vox inherited keywords checked=${entry.parent_keywords.len}')
+	}
 	for input_index in 0 .. entry.parent_inputs.len {
 		input := &entry.parent_inputs[input_index]
 		// A computed composite can retain arrays from its original specified
@@ -744,7 +775,10 @@ fn (s &StyleComputer) remember_computed_longhands(key ComputedLonghandReuseKey,
 		inputs << ComputedLonghandReuseInput{ id: id, value: property.value, typed_handle: property.value.css_value_handle, snapshot: computed_longhand_reuse_snapshot(property.value), semantic: true, important: property.important }
 	}
 	ensure_computed_interpolation_inherited_cache()
-	mut parent_inputs := []ComputedLonghandReuseInput{cap: computed_interpolation_inherited_indices.len}
+	compact := !general_parent_keywords && !retain_repeated_longhand_input_checks
+	count := computed_interpolation_inherited_indices.len
+	mut parent_keywords := []InheritedKeywordInput{cap: if compact { count } else { 0 }}
+	mut parent_inputs := []ComputedLonghandReuseInput{cap: if compact { count / 2 } else { count }}
 	for index in computed_interpolation_inherited_indices {
 		value := key.parent.raw_property_at_index(index)
 		id := unsafe { PropertyID(index + int(first_longhand_property_id())) }
@@ -758,6 +792,13 @@ fn (s &StyleComputer) remember_computed_longhands(key ComputedLonghandReuseKey,
 		// mutate a DOM bridge directly without bumping its graph epoch. Exact
 		// restore guards reject that entry; do not publish an untyped snapshot.
 		if value.css_value_handle == unsafe { nil } { return }
+		if compact {
+			typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+			if typed.value is KeywordStyleValue {
+				parent_keywords << InheritedKeywordInput{value, index, typed.value.keyword_}
+				continue
+			}
+		}
 		parent_inputs << ComputedLonghandReuseInput{
 			id:           id
 			value:        value
@@ -778,6 +819,7 @@ fn (s &StyleComputer) remember_computed_longhands(key ComputedLonghandReuseKey,
 		inheritance_specified_storage_: unsafe { nil } }
 	owner.longhand_reuse_cache_.entries[key.hash] = &ComputedLonghandReuseEntry{
 		key:           key
+		parent_keywords: parent_keywords
 		parent_inputs: parent_inputs
 		inputs:        inputs
 		inheritance_ids: inheritance_ids
