@@ -195,6 +195,13 @@ pub fn (mut effect AnimationEffect) update_timing(timing OptionalEffectTiming) !
 		if value < 0 || math.is_nan(value) {
 			return error('Invalid iteration count value')
 		}
+		if math.is_inf(value, 1) {
+			if timeline := effect.associated_timeline() {
+				if timeline.is_progress_based() {
+					return error('The iteration count of an animation with a progress-based timeline cannot be infinite')
+				}
+			}
+		}
 	}
 	if duration := timing.duration {
 		match duration {

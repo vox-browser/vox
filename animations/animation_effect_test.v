@@ -80,6 +80,22 @@ fn test_animation_effect_phase_iteration_and_direction() {
 	assert (effect.current_iteration() or { -1.0 }) == 1
 }
 
+fn test_progress_timeline_rejects_infinite_iterations_before_changing_timing() {
+	mut effect := AnimationEffect.new()
+	mut animation := Animation.create(effect, new_scroll_timeline(.block))
+	effect.update_timing(OptionalEffectTiming{ iterations: 2, delay: 25 })!
+	if _ := effect.update_timing(OptionalEffectTiming{ iterations: math.inf(1), delay: 50 }) {
+		assert false
+	} else {
+		assert err.msg().contains('progress-based timeline')
+	}
+	assert effect.get_timing().iterations == 2
+	assert effect.get_timing().delay == 25
+	animation.set_timeline(AnimationTimeline.new())
+	effect.update_timing(OptionalEffectTiming{ iterations: math.inf(1) })!
+	assert math.is_inf(effect.get_timing().iterations, 1)
+}
+
 fn test_progress_timeline_normalizes_timing_to_percentages() {
 	mut timeline := new_scroll_timeline(.block)
 	timeline.set_current_time(TimeValue.percentage(25))
