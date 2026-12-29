@@ -70,3 +70,39 @@ fn test_source_texture_binds_retain_objects_before_native_target_conflicts() {
 		assert context.get_error() == invalid_operation
 	}
 }
+
+fn test_texture_bindings_follow_active_unit_and_deletion_clears_all_units() {
+	for version in [WebGLVersion.webgl1, .webgl2] {
+		mut context := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
+		first := context.create_texture()
+		second := context.create_texture()
+		context.bind_texture(texture_2d, first)
+		context.active_texture(texture0 + 1)
+		assert context.get_parameter(texture_binding_2d).kind == .none
+		context.bind_texture(texture_2d, second)
+		if version == .webgl2 {
+			volume := context.create_texture()
+			context.bind_texture(texture_3d, volume)
+			context.active_texture(texture0)
+			assert context.get_parameter(texture_binding_3d).kind == .none
+			context.active_texture(texture0 + 1)
+			assert voidptr(context.get_parameter(texture_binding_3d).texture?) == voidptr(volume)
+			assert voidptr(context.get_parameter(texture_binding_2d).texture?) == voidptr(second)
+		}
+		context.active_texture(texture0 + 2)
+		context.bind_texture(texture_2d, first)
+		context.active_texture(texture0)
+		assert voidptr(context.get_parameter(texture_binding_2d).texture?) == voidptr(first)
+		context.active_texture(0xbad)
+		assert context.get_error() == invalid_enum
+		assert voidptr(context.get_parameter(texture_binding_2d).texture?) == voidptr(first)
+		context.active_texture(texture0 + 1)
+		context.delete_texture(first)
+		assert voidptr(context.get_parameter(texture_binding_2d).texture?) == voidptr(second)
+		context.active_texture(texture0 + 2)
+		assert context.get_parameter(texture_binding_2d).kind == .none
+		context.active_texture(texture0)
+		assert context.get_parameter(texture_binding_2d).kind == .none
+		assert context.get_error() == no_error
+	}
+}

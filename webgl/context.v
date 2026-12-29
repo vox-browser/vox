@@ -51,6 +51,8 @@ mut:
 	bound_read_framebuffer_object       ?&WebGLFramebuffer
 	bound_renderbuffer                  GLuint
 	bound_renderbuffer_object           ?&WebGLRenderbuffer
+	active_texture_unit                 u32
+	texture_unit_limit                  u32
 	bound_textures                      map[GLenum]GLuint
 	bound_texture_objects               map[GLenum]&WebGLTexture
 	current_program                     ?&WebGLProgram
@@ -265,6 +267,8 @@ fn (mut context WebGLRenderingContext) initialize_restored_client_state() {
 	context.bound_read_framebuffer_object = none
 	context.bound_renderbuffer = 0
 	context.bound_renderbuffer_object = none
+	context.active_texture_unit = 0
+	context.texture_unit_limit = 0
 	context.bound_textures.clear()
 	context.bound_texture_objects.clear()
 	context.current_program = none
@@ -292,6 +296,8 @@ pub fn (mut context WebGLRenderingContext) reset_client_side_webgl_state() {
 	context.bound_read_framebuffer_object = none
 	context.bound_renderbuffer = 0
 	context.bound_renderbuffer_object = none
+	context.active_texture_unit = 0
+	context.texture_unit_limit = 0
 	context.bound_textures.clear()
 	context.bound_texture_objects.clear()
 	context.current_program = none

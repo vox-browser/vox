@@ -61,7 +61,7 @@ fn (context &WebGLRenderingContext) retained_buffer_binding(target GLenum) ?&Web
 }
 
 fn (context &WebGLRenderingContext) retained_texture_binding(target GLenum) ?&WebGLTexture {
-	if texture := context.bound_texture_objects[target] {
+	if texture := context.bound_texture_objects[context.texture_binding_key(target)] {
 		return texture
 	}
 	return none
@@ -207,6 +207,20 @@ pub fn null_terminated_string(bytes []u8) string {
 pub fn (mut context WebGLRenderingContext) active_texture(texture GLenum) {
 	context.native.make_current()
 	context.command('active_texture', texture)
+	if !context.native.current_ { return }
+	if context.texture_unit_limit == 0 {
+		mut limit := i32(0)
+		C.vox_gl_int_parameter(0x8b4d, &limit) // MAX_COMBINED_TEXTURE_IMAGE_UNITS
+		context.texture_unit_limit = u32(limit)
+	}
+	if texture >= texture0 && texture - texture0 < context.texture_unit_limit {
+		context.active_texture_unit = texture - texture0
+	}
+}
+
+// Valid texture targets fit in the low 16 bits. Keep unit zero keyed by the target itself.
+fn (context &WebGLRenderingContext) texture_binding_key(target GLenum) GLenum {
+	return GLenum((context.active_texture_unit << 16) | u32(target))
 }
 
 pub fn (mut context WebGLRenderingContext) bind_attrib_location(program &WebGLProgram, index GLuint, name string) {
@@ -290,12 +304,13 @@ pub fn (mut context WebGLRenderingContext) bind_texture(target GLenum, texture ?
 		context.set_error(invalid_enum)
 		return
 	}
+	key := context.texture_binding_key(target)
 	if handle == 0 {
-		context.bound_textures.delete(target)
-		context.bound_texture_objects.delete(target)
+		context.bound_textures.delete(key)
+		context.bound_texture_objects.delete(key)
 	} else {
-		context.bound_textures[target] = handle
-		if value := texture { unsafe { context.bound_texture_objects[target] = value } }
+		context.bound_textures[key] = handle
+		if value := texture { unsafe { context.bound_texture_objects[key] = value } }
 	}
 	context.command('bind_texture', target, handle)
 	C.vox_gl_bind_texture(target, if value := texture { value.object.native_handle_ } else { 0 })
@@ -742,7 +757,7 @@ pub fn (mut context WebGLRenderingContext) get_parameter(pname GLenum) WebGLPara
   current_program {program:=context.current_program or {return WebGLParameterValue{}};return WebGLParameterValue{kind:.object,object:program.object.handle_,program:program}}
   texture_binding_2d,texture_binding_cube_map {
    target:=if pname==texture_binding_2d {texture_2d} else {texture_cube_map}
-   handle:=context.bound_textures[target] or {return WebGLParameterValue{}}
+   handle:=context.bound_textures[context.texture_binding_key(target)] or {return WebGLParameterValue{}}
    return WebGLParameterValue{kind:.object,object:handle,texture:context.retained_texture_binding(target)}
   }
   compressed_texture_formats {return WebGLParameterValue{kind:.integers,integers:context.enabled_compressed_texture_formats_.map(i64(it))}}
@@ -761,7 +776,7 @@ pub fn (mut context WebGLRenderingContext) get_parameter(pname GLenum) WebGLPara
    max_client_wait_timeout_webgl {return integer_parameter(0)}
    texture_binding_3d,texture_binding_2d_array {
     target:=if pname==texture_binding_3d {texture_3d} else {texture_2d_array}
-    handle:=context.bound_textures[target] or {return WebGLParameterValue{}}
+    handle:=context.bound_textures[context.texture_binding_key(target)] or {return WebGLParameterValue{}}
     return WebGLParameterValue{kind:.object,object:handle,texture:context.retained_texture_binding(target)}
    }
    copy_read_buffer,copy_write_buffer,pixel_pack_buffer_binding,pixel_unpack_buffer_binding,uniform_buffer_binding,transform_feedback_buffer_binding {
