@@ -8983,3 +8983,74 @@ while median process CPU rose from 5038 to 5153 ms. Retained the
 shortcut because it removes redundant walks and both scales used
 fewer median instructions. The mixed timings and host contention leave
 the speed effect uncertain. The Brave target remains open.
+
+### Checking live declarations before generated pseudo selectors (2026-12-29)
+
+Commit `763f4dfe8` checks whether a rule can set `content` or `all`
+before testing its selector during generated pseudo creation. CSSOM
+mutations are read on every visit. Unknown declarations stay eligible.
+Under V 0.5.3 b8ab354, the generated_pseudo_content_candidates tests
+passed with default GC and `-gc none`, and pseudo_recompute_inventory
+passed with default GC. Each guarded compile used
+`v -memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+with the repository module path. Each 3 GiB runtime guard ran both
+`VOX_GENERATED_DECLARATION_FIRST=1` and `=0`. All exited zero.
+
+The shared production receipt recorded a dirty checkout at that head,
+input hash `6127de30533cdc3c`, 33 parallel C units and executable
+`3d9d23dfd1e8476f`. Pinned AVIF, launch, deflate and bulk libraries
+began `1e1c57aa`, `e22a7baf`, `d85c2787` and `0de14410`.
+Brave 159.1.101.67 executable and framework began `d69e1b728d5b6412`
+and `ebc3bdf41591312c`. Used the same frozen replay `d420582bd13144bc`
+and unchanged Vox and Brave references `b0d22ce1f8ab25c9` and
+`803c35a688c539cd`. Fresh private profiles and HTTP caches, retained OS
+caches, scripts enabled, 1024 × 768 at 1× with one second to settle.
+Separate LibJS diagnostics recorded 31,716 early skips and zero in
+control, generations 1192 and 1207, zero native hits and no JSC context.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_GENERATED_DECLARATION_FIRST=0`
+gave identical PNGs across both settings.
+
+| Order | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 5773, 7804, 7625, 6151, 5540, 4461, 4949 | 29004000279, 28718046583, 29196536195, 28433887892, 28216355128, 28131482186, 28103859426 | 4275, 4929, 4429, 4309, 4170, 4102, 4110 |
+| control | 7721, 7878, 8572, 8311, 4493, 4460, 4707 | 29165365766, 28937578198, 29614316406, 29973985041, 28123590664, 27908781773, 28177789259 | 4632, 4625, 4806, 5001, 4102, 4079, 4105 |
+
+The new order won four pairs. Median elapsed time fell from 7721 to
+5773 ms, process CPU from 4625 to 4275 ms and observed instructions
+from 28,937,578,198 to 28,433,887,892. Load ranged from 98 to 131 on
+18 CPUs. The last three pairs all favored the control as load fell.
+Retained the change for the reduced selector work, with uncertain
+impact on page time.
+
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7 --timeout 180`
+measured fresh launch through document PNG including startup and setup.
+Vox includes audit and teardown. Brave ends at CDP delivery before audit
+and teardown. Process-tree instruction samples are lower bounds excluding
+GPU and external services. Missing final samples affect both engines.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 4383, 4427, 5088, 4173, 4304, 4242, 5220 | 27842991759, 27643645022, 27806613884, 27562119745, 27357269130, 27746880494, 28511470284 | 1, 1, 0, 1, 1, 0, 1 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 4481, 7043, 7345, 4117, 3256, 7253, 4308 | 19275273346, 20230059263, 20094137203, 19290080383, 20233721017, 20170166871, 19979032853 | 2, 2, 2, 2, 1, 1, 1 | 2, 2, 0, 2, 0, 2, 2 |
+
+Vox finished first in four pairs with median 4383 ms against 4481 ms.
+Median observed instructions were 27,746,880,494 against 20,094,137,203.
+Highest Vox over lowest Brave was 1.603 for time and 1.479 for observed
+instructions. Load ranged from 107 to 119. All 14 content audits passed,
+and all seven Vox audits showed LibJS execution without a JSC context.
+Vox differed by 67,316 pixels and Brave by 76,880–76,909 pixels from
+their respective references. Five Brave teardown watchdogs fired.
+The comparison driver exited 1. The diagnostic and A/B drivers, Vox
+processes, live check and wrapping shell exited zero. The outer guard
+exited 125 for remaining children with peak sampled RSS 1,395,867,648
+bytes. Neither the A/B timings nor the browser comparison qualify for
+a performance claim.
+
+Live GitHub reported 36 rows, 54 commit links, README and latest commit
+with LibJS generation 1127, 75 modules, zero native cache hits, no JSC
+context and zero reported errors. All ten SVG checks passed (guard and
+driver 0). The smoke suite passed 8/11 (guard and driver 1) with the same
+inline-node, ordered-list and text-decorations failures. Local receipt
+`docs/performance/github-libjs-20261229-1531.json` retains commands,
+pins and trial records.
