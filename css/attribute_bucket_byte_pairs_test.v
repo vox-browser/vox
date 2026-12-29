@@ -6,16 +6,6 @@ fn pair_bucket_rule(index uint, text string) &MatchingRule {
 	return &MatchingRule{rule_index: index, selector: selector_from_text(text), cascade_origin: .author}
 }
 
-// Every matching nonempty attribute value pattern must contain these pairs.
-// ASCII folding and hash collisions only admit extra candidates. The ordinary
-// matcher still decides operators, case, namespaces and the whole selector.
-fn attribute_bucket_pattern_might_match(value string, pattern string, mut pairs AttributeBucketBytePairs) bool {
-	if pattern.len < 2 { return true }
-	if pattern.len > value.len { return false }
-	return !unordered_attribute_pairs_impossible(value, attribute_bucket_pair_hash(pattern[0], pattern[1]),
-		attribute_bucket_pair_hash(pattern[pattern.len - 2], pattern[pattern.len - 1]), mut pairs)
-}
-
 fn test_attribute_pair_filter_admits_every_borrowed_byte_substring_and_ascii_fold() {
 	mut bytes := []u8{}
 	for i in 0 .. 256 { bytes << u8(i) }
@@ -333,7 +323,8 @@ fn test_attribute_buckets_built_by_the_rule_cache_collect_like_the_full_matcher(
 	for i, text in ['[href^="https://ads.example/"]', '[href*="/afu.php"]', '[href^="item?id="]',
 		'[href$=".pdf"]', '[href="from?site=example.com"]', '[href*=ITEM i]', '[href]', '[href*=x]',
 		'[href^="https://news.example/"]:hover', 'div [href*=item]', '[href^="//look.example/offer"]',
-		'[href*=tem][href*=absent]', '[href~=two]', '[href|=en]'] {
+		'[href*=tem][href*=absent]', '[href~=two]', '[href|=en]',
+		'[href^="abCD" i]', '[href$="abCD" i]', '[href="abCD" i]', '[href|="abCD" i]'] {
 		rule := pair_bucket_rule(uint(i), text)
 		rules << rule
 		cache.add_rule(rule, none, false)
@@ -343,7 +334,10 @@ fn test_attribute_buckets_built_by_the_rule_cache_collect_like_the_full_matcher(
 	assert cache.attribute_bucket_summaries_['href'] or { panic('no summaries') }.len == bucket.len
 	computer := StyleComputer.new(document)
 	values := ['item?id=46242321', 'https://ads.example/x', 'https://ADS.example/', 'from?site=example.com',
-		'/afu.php?x', 'doc.pdf', 'en-US', 'one two three', '', 'x'.repeat(600)]
+		'/afu.php?x', 'doc.pdf', 'en-US', 'one two three', '', 'x'.repeat(600),
+		// All have the same folded boundary pairs. Only the full matcher can
+		// decide which of the four anchored selectors match each value.
+		'ABcd', 'ABcdx', 'xABcd', 'ABcdABcd', 'ABcd-x', 'xABcdx']
 	for value in values {
 		target.set_attribute_value('href', value)
 		assert attribute_bucket_collected_indexes(computer, scope, target) == attribute_bucket_oracle_indexes(target,
@@ -360,22 +354,4 @@ fn test_attribute_buckets_built_by_the_rule_cache_collect_like_the_full_matcher(
 	target.remove_attribute('href')
 	assert attribute_bucket_collected_indexes(computer, scope, target) == attribute_bucket_oracle_indexes(target,
 		rules)
-}
-
-fn test_anchored_attribute_pairs_reject_misplaced_matches_and_keep_ascii_folds() {
-	for i, selector in ['[href^="abCD" i]', '[href$="abCD" i]', '[href="abCD" i]', '[href|="abCD" i]'] {
-		rule := pair_bucket_rule(1, selector)
-		summary := attribute_bucket_summary(rule, 'href')
-		miss := ['xABcd', 'ABcdx', 'ABcdABcd', 'ABcdx'][i]
-		hit := ['ABcdx', 'xABcd', 'ABcd', 'ABcd-x'][i]
-		mut pairs := AttributeBucketBytePairs{}
-		assert summary.rule_is_impossible(rule, miss, mut pairs) == positional_attribute_pairs
-		assert attribute_bucket_rule_is_impossible(rule, 'href', miss, mut pairs) == positional_attribute_pairs
-		if positional_attribute_pairs && !trace_positional_attribute_pairs { assert !pairs.ready }
-		for value in [hit, 'ABcd'] {
-			mut current := AttributeBucketBytePairs{}
-			assert !summary.rule_is_impossible(rule, value, mut current)
-			assert !attribute_bucket_rule_is_impossible(rule, 'href', value, mut current)
-		}
-	}
 }

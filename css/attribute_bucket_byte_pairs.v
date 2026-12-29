@@ -5,8 +5,6 @@ import dom
 import os
 
 const retain_attribute_bucket_candidates = os.getenv('VOX_RETAIN_ATTRIBUTE_BUCKET_CANDIDATES') != ''
-const positional_attribute_pairs = os.getenv('VOX_POSITIONAL_ATTRIBUTE_PAIRS') != '0'
-const trace_positional_attribute_pairs = os.getenv('VOX_TRACE_POSITIONAL_ATTRIBUTE_PAIRS') == '1'
 const attribute_bucket_pair_diagnostics = os.getenv('VOX_ATTRIBUTE_BUCKET_PAIR_DIAGNOSTICS') != ''
 // Walk every bucket rule's selector on each visit instead of reading the
 // summary recorded when the rule entered its bucket.
@@ -24,6 +22,25 @@ mut:
 fn attribute_bucket_pair_hash(first u8, second u8) u32 {
 	return (u32(selector_substring_fold_byte(first)) * 257
 		+ u32(selector_substring_fold_byte(second)) * 17) & 1023
+}
+
+// Every matching nonempty attribute value pattern must contain these pairs.
+// ASCII folding and hash collisions only admit extra candidates. The ordinary
+// matcher still decides operators, case, namespaces and the whole selector.
+fn attribute_bucket_pattern_might_match(value string, pattern string, mut pairs AttributeBucketBytePairs) bool {
+	if pattern.len < 2 { return true }
+	if pattern.len > value.len { return false }
+	if !pairs.ready {
+		for i in 1 .. value.len {
+			h := attribute_bucket_pair_hash(value[i - 1], value[i])
+			pairs.bits[h >> 6] |= u64(1) << (h & 63)
+		}
+		pairs.ready = true
+	}
+	first := attribute_bucket_pair_hash(pattern[0], pattern[1])
+	last := attribute_bucket_pair_hash(pattern[pattern.len - 2], pattern[pattern.len - 1])
+	return pairs.bits[first >> 6] & (u64(1) << (first & 63)) != 0
+		&& pairs.bits[last >> 6] & (u64(1) << (last & 63)) != 0
 }
 
 // AttributeBucketSummary is the selector part of
@@ -44,7 +61,6 @@ struct AttributeBucketSummary {
 	last             u32
 	// Zero when the selector's shape never proves a rule impossible.
 	pattern_len int
-	match_type AttributeMatchType
 }
 
 fn attribute_bucket_summary(rule &MatchingRule, name string) AttributeBucketSummary {
@@ -59,7 +75,6 @@ fn attribute_bucket_summary(rule &MatchingRule, name string) AttributeBucketSumm
 		simple_selectors: compounds[0].simple_selectors.data
 	}
 	mut pattern := ''
-	mut operator := AttributeMatchType.has_attribute
 	for index in 0 .. compounds[0].simple_selectors.len {
 		simple := &compounds[0].simple_selectors[index]
 		if simple.type_ !in [.tag_name, .universal, .id, .class, .attribute] { return summary }
@@ -69,7 +84,6 @@ fn attribute_bucket_summary(rule &MatchingRule, name string) AttributeBucketSumm
 			&& attribute.qualified_name.namespace_type in [.default_, .none]
 			&& attribute.qualified_name.name.name == name {
 			pattern = attribute.value
-			operator = attribute.match_type
 		}
 	}
 	if pattern.len < 2 { return summary }
@@ -78,7 +92,6 @@ fn attribute_bucket_summary(rule &MatchingRule, name string) AttributeBucketSumm
 		first:       attribute_bucket_pair_hash(pattern[0], pattern[1])
 		last:        attribute_bucket_pair_hash(pattern[pattern.len - 2], pattern[pattern.len - 1])
 		pattern_len: pattern.len
-		match_type: operator
 	}
 }
 
@@ -93,8 +106,8 @@ fn (summary &AttributeBucketSummary) describes(rule &MatchingRule) bool {
 	return compounds.len == 1 && compounds[0].simple_selectors.data == summary.simple_selectors
 }
 
-// Dynamic and scoped selectors can update involvement metadata even on
-// a miss. Always pass those through to the ordinary matcher.
+// attribute_bucket_rule_is_impossible() with the selector walk replaced by
+// its recorded summary.
 @[inline]
 fn (summary &AttributeBucketSummary) rule_is_impossible(rule &MatchingRule, value string, mut pairs AttributeBucketBytePairs) bool {
 	if summary.pattern_len < 2 || rule.scope_rule != none || rule.container_rule != none
@@ -102,34 +115,6 @@ fn (summary &AttributeBucketSummary) rule_is_impossible(rule &MatchingRule, valu
 		return false
 	}
 	if summary.pattern_len > value.len { return true }
-	return attribute_bucket_pairs_impossible(value, summary.pattern_len, summary.first, summary.last,
-		summary.match_type, mut pairs)
-}
-
-// Anchored operators restrict the pattern to one window. Compare its folded
-// boundary pairs there, leaving collisions and case sensitivity to matches().
-@[inline]
-fn attribute_bucket_pairs_impossible(value string, length int, first u32, last u32,
-	operator AttributeMatchType, mut pairs AttributeBucketBytePairs) bool {
-	if positional_attribute_pairs && operator in [.starts_with_string, .starts_with_segment,
-		.ends_with_string, .exact_value_match] {
-		start := if operator == .ends_with_string { value.len - length } else { 0 }
-		end := start + length
-		reject := (operator == .exact_value_match && length != value.len)
-			|| (operator == .starts_with_segment && end < value.len && value[end] != `-`)
-			|| attribute_bucket_pair_hash(value[start], value[start + 1]) != first
-			|| attribute_bucket_pair_hash(value[end - 2], value[end - 1]) != last
-		if trace_positional_attribute_pairs && reject
-			&& !unordered_attribute_pairs_impossible(value, first, last, mut pairs) {
-			eprintln('VOX_POSITIONAL_REJECT ${operator}')
-		}
-		return reject
-	}
-	return unordered_attribute_pairs_impossible(value, first, last, mut pairs)
-}
-
-@[inline]
-fn unordered_attribute_pairs_impossible(value string, first u32, last u32, mut pairs AttributeBucketBytePairs) bool {
 	if !pairs.ready {
 		for i in 1 .. value.len {
 			h := attribute_bucket_pair_hash(value[i - 1], value[i])
@@ -137,8 +122,8 @@ fn unordered_attribute_pairs_impossible(value string, first u32, last u32, mut p
 		}
 		pairs.ready = true
 	}
-	return pairs.bits[first >> 6] & (u64(1) << (first & 63)) == 0
-		|| pairs.bits[last >> 6] & (u64(1) << (last & 63)) == 0
+	return pairs.bits[summary.first >> 6] & (u64(1) << (summary.first & 63)) == 0
+		|| pairs.bits[summary.last >> 6] & (u64(1) << (summary.last & 63)) == 0
 }
 
 fn (mut cache RuleCache) push_attribute_bucket_rule(name string, rule &MatchingRule) {
@@ -155,9 +140,30 @@ fn (cache &RuleCache) attribute_bucket_summaries(name string) []AttributeBucketS
 }
 
 fn attribute_bucket_rule_is_impossible(rule &MatchingRule, name string, value string, mut pairs AttributeBucketBytePairs) bool {
-	// Rebuild from the live selector when a cached summary is unavailable.
-	summary := attribute_bucket_summary(rule, name)
-	return summary.rule_is_impossible(rule, value, mut pairs)
+	// Skipping dynamic/relational selectors could discard attempted-pseudo or
+	// selector-involvement metadata. Scoped rules can also evaluate pseudos in
+	// their scope roots/limits before matching the subject. Keep those paths.
+	if rule.scope_rule != none || rule.container_rule != none || rule.slotted
+		|| rule.contains_part_pseudo_element || rule.contains_pseudo_element {
+		return false
+	}
+	compounds := rule.selector.compound_selectors()
+	if compounds.len != 1 || compounds[0].combinator != .no_combinator { return false }
+	mut pattern := ''
+	for index in 0 .. compounds[0].simple_selectors.len {
+		simple := &compounds[0].simple_selectors[index]
+		if simple.type_ !in [.tag_name, .universal, .id, .class, .attribute] { return false }
+		if simple.type_ != .attribute { continue }
+		attribute := simple.attribute()
+		if attribute.match_type != .has_attribute && attribute.value.len >= 2
+			&& attribute.qualified_name.namespace_type in [.default_, .none]
+			&& attribute.qualified_name.name.name == name {
+			pattern = attribute.value
+		}
+	}
+	// Read current selector payloads on every visit: public rules and selectors
+	// are mutable. Nothing here retains element, selector or value storage.
+	return pattern.len >= 2 && !attribute_bucket_pattern_might_match(value, pattern, mut pairs)
 }
 
 fn style_scope_add_attribute_bucket_rules_to_run(style_computer &StyleComputer, abstract_element dom.AbstractElement, name string, rules []&MatchingRule, rule_root ?&dom.ShadowRoot, shadow_root ?&dom.ShadowRoot, element_shadow_root ?&dom.ShadowRoot, mut rules_to_run []ScopedMatchingRule) {
