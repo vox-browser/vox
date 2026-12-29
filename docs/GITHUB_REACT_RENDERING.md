@@ -9124,3 +9124,65 @@ README and latest commit. All ten SVG checks passed (driver and guard
 0). Smoke passed 8/11 (driver and guard 1), retaining the inline-node,
 ordered-list and text-decorations failures. Local evidence is in
 `docs/performance/github-libjs-20261229-1602.json`.
+
+### Short text shaping contexts (2026-12-29)
+
+Commit `2e9ef07bc` rejects empty and single-chunk inputs before
+retrieving rendered text and preparing script segments. A shared run
+requires at least two chunks. The regression checks empty and single
+Cyrillic chunks before testing full-run hyphen kerning. V 0.5.3 b8ab354
+passed `chromium_context_shaping` under default GC and `-gc none` and
+`chromium_inline_shaping_context` under default GC. Used guarded
+`v -memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+with the repository module path. All builds and 3 GiB runtime guards
+exited zero with `VOX_SKIP_SHORT_SHAPING_CONTEXT=1` and `=0`.
+
+The production receipt at that head recorded a dirty checkout, input
+hash `c6beb443756d3bf2`, parallel C and executable `5f14990725255eba`.
+Native library, Brave, reference and replay pins matched the preceding
+trial. Same fresh private profiles and HTTP caches, retained OS caches,
+scripts on, 1024 × 768 at 1× with one second to settle. Separate
+LibJS diagnostics (generations 1272 and 1252, no JSC context or native
+hits) recorded 6,045 skipped single-chunk segment preparations and zero
+in control.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_SKIP_SHORT_SHAPING_CONTEXT=0`
+
+| Setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 7623, 7448, 6314, 5422, 4613, 4952, 4737 | 29714712493, 29189487598, 29331398902, 28952444217, 27840066296, 28378104428, 28202616246 | 4548, 4540, 4825, 4368, 4073, 4214, 4093 |
+| control | 8402, 8410, 6800, 4886, 5246, 5759, 4339 | 29280717668, 29131952192, 29192428272, 28785353734, 28128005038, 29240574324, 27980777774 | 5087, 4522, 4605, 4261, 4095, 4368, 4070 |
+
+The default won five pairs and all 14 PNGs matched. Median launch
+time fell from 5759 to 5422 ms and observed instructions from
+29,131,952,192 to 28,952,444,217. Median process CPU was 4368 ms
+in both settings. Load varied from 103 to 125 on 18 CPUs. The skipped
+work is verified, but the elapsed improvement is uncertain.
+
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7 --timeout 180`
+measured fresh launch through PNG including startup and window setup.
+Vox includes audit and teardown, Brave ends at CDP delivery before
+audit and teardown. Observed process-tree instruction samples are lower
+bounds for both engines and exclude GPU and external services.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 4994, 4364, 4278, 4728, 6040, 4767, 5250 | 27658204594, 27655037000, 27701413566, 27477766135, 28118125450, 27620853697, 27883363135 | 1, 0, 1, 1, 1, 1, 0 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 3544, 4529, 4385, 3808, 3162, 11230, 7516 | 19148585076, 19425994669, 19822689871, 19328726026, 18651121971, 19883012816, 19674271166 | 3, 2, 1, 0, 3, 2, 2 | 2, 2, 2, 2, 0, 0, 0 |
+
+Vox won four pairs but its median was 4767 ms against Brave's 4385 ms.
+Median observed instructions were 27,658,204,594 and 19,425,994,669.
+Highest Vox over lowest Brave was 1.910 for time and 1.508 for observed
+instructions. Load ranged from 124 to 147. All content audits passed.
+Each Vox audit showed LibJS execution without JSC. Brave teardown
+watchdogs fired in the first four pairs. Vox differed from its reference
+by 67,316 pixels and Brave by 76,880–76,909. The comparison driver
+exited 1. No performance acceptance. The enclosing guard, paired Vox
+driver, probes and live check exited zero.
+
+Live GitHub showed LibJS generation 1027 with 75 modules, zero native
+cache hits, no JSC context, zero reported errors, 36 rows, 54 commit
+links, README and latest commit. All ten SVG checks passed (driver
+and guard 0). Smoke passed 8/11 (driver and guard 1) with the same
+inline-node, ordered-list and text-decorations failures. Local evidence
+is in `docs/performance/github-libjs-20261229-1628.json`.
