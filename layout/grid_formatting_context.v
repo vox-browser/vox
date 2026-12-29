@@ -868,7 +868,9 @@ fn resolve_grid_tracks_for_axis(container &Node, list css.GridTrackSizeList, imp
 	implicit_tracks := implicit_list.track_list()
 	for index in 0 .. implicit_before_count {
 		if implicit_tracks.len > 0 {
-			implicit_index := (implicit_before_count - index - 1) % implicit_tracks.len
+			// The track next to the explicit grid uses the last automatic size.
+			distance := implicit_before_count - index
+			implicit_index := implicit_tracks.len - 1 - (distance - 1) % implicit_tracks.len
 			append_explicit_grid_track(container, implicit_tracks[implicit_index], css.GridTrackSizeList{}, available, gap, available_is_definite, false, horizontal, mut tracks)
 		} else {
 			tracks << GridTrack{

@@ -31,6 +31,25 @@ fn test_computed_absolute_lengths_are_context_free_and_calculations_are_not() {
 	}
 }
 
+fn test_implicit_grid_track_pattern_restarts_at_each_explicit_edge() {
+	mut document := html.parse_document('<!doctype html><div id="grid" style="display:grid;
+		grid-template-columns:50px;grid-template-rows:50px;
+		grid-auto-columns:10px 20px 30px;grid-auto-rows:10px 20px 30px"></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 400)
+	container := grid_track_cache_test_node(document, 'grid')
+	mut state := LayoutState.new()
+	expected := [30, 10, 20, 30, 50, 10, 20, 30, 10]
+	for horizontal in [true, false] {
+		tracks := resolve_grid_axis_tracks_in_state(mut state, container, horizontal,
+			CSSPixels.new(400), CSSPixels.new(0), true, 4, expected.len)
+		assert tracks.len == expected.len
+		for index, size in expected {
+			assert tracks[index].base_size == CSSPixels.new(size)
+		}
+	}
+}
+
 fn test_cached_initial_tracks_match_the_resolver_and_are_detached_copies() {
 	mut document := grid_track_cache_test_document('80px 20% 1fr', '30px auto')
 	defer { document.finalize() }
