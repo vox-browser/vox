@@ -232,3 +232,20 @@ fn test_animation_playback_event_is_a_dom_event() {
 	assert event.bubbles()
 	assert event.timeline_time() == none
 }
+
+fn test_animation_snaps_only_sub_half_microsecond_finish_errors() {
+	for backwards in [false, true] {
+		mut animation, _, _ := new_test_animation()
+		animation.play()!
+		animation.update()
+		if backwards {
+			animation.playback_rate_ = -1
+		}
+		end := if backwards { 0.0 } else { 1000.0 }
+		animation.set_current_time(TimeValue.milliseconds(end - animation.playback_rate_ * 0.001))!
+		assert animation.play_state() == .running
+		animation.set_current_time(TimeValue.milliseconds(end - animation.playback_rate_ * 0.0004))!
+		assert animation.play_state() == .finished
+		assert animation.current_time()?.value == end
+	}
+}

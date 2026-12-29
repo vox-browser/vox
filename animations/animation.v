@@ -1068,9 +1068,22 @@ fn (mut animation Animation) update_finished_state_with_notification(did_seek bo
 	} else if unconstrained == none {
 		unconstrained = animation.current_time()
 	}
-	if current := unconstrained {
+	if time := unconstrained {
 		if animation.start_time_ != none && !animation.pending() {
 			end := animation.associated_effect_end()
+			// A rounded start time after a seek can miss the finish by a fraction
+			// of a microsecond. Percentage timelines have different units.
+			boundary := if animation.playback_rate_ < 0 {
+				TimeValue.zero_for_timeline(animation.timeline_)
+			} else {
+				end
+			}
+			current := if time.type_ == .milliseconds && boundary.type_ == .milliseconds
+				&& math.abs(time.value - boundary.value) < 0.0005 {
+				boundary
+			} else {
+				time
+			}
 			if animation.playback_rate_ > 0 && current.value >= end.value {
 				animation.hold_time_ = if did_seek {
 					current
