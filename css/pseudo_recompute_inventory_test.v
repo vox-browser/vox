@@ -176,3 +176,27 @@ fn test_fresh_generated_pseudo_preflight_keeps_queries_and_live_content_changes(
 		}
 	}
 }
+
+fn test_generated_pseudo_ancestor_filter_tracks_parent_changes_and_other_rules() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut root := document.create_element_ns('http://www.w3.org/1999/xhtml', 'html')!
+	mut link := document.create_element_ns('http://www.w3.org/1999/xhtml', 'a')!
+	mut document_node := document.as_node()
+	document_node.append_child(root.as_node())!
+	mut root_node := root.as_node()
+	root_node.append_child(link.as_node())!
+	add_document_author_style_sheet(document, '.card a::before, .other a::after {content:"label"} .card a::after {content:"card"}')
+	mut computer := css_style_computer_for(document)
+	mut target := dom.AbstractElement.new(link, none)
+	mut changed := false
+	for name in ['outside', 'card', 'other', 'outside'] {
+		root.set_attribute_value('class', name)
+		computer.push_ancestor(root)
+		_, _ = computer.recompute_style_with_ancestor_filter(mut target, &changed, true)
+		computer.pop_ancestor(root)
+		assert pseudo_recompute_has_style(link, .before) == (name == 'card')
+		assert pseudo_recompute_has_style(link, .after) == (name != 'outside')
+	}
+}
