@@ -433,6 +433,12 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 		}
 		.private_identifier {
 			id := p.parse_private_identifier(start)
+			// The "in" must belong to this expression. In 2 ** #x in obj,
+			// precedence would otherwise make #x the exponent.
+			if !p.match_token(.in_kw) || !forbidden.allows(.in_kw)
+				|| min_precedence >= operator_precedence(.in_kw) {
+				p.syntax_error_at_position('A private name can only be the left side of `in`', start)
+			}
 			return p.expression(start, ExpressionKind{
 				tag:                .private_identifier_expr
 				private_payload: id
