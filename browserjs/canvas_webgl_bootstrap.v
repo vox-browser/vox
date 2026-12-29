@@ -95,7 +95,10 @@ function __webglMethod(s,name,overloads,version) {
  }return __webglArgument(value,type);
  });
  for(const record of buffers){const witness=__webglBufferWitness(record.value);extra.bufferStates[record.index]=witness;args[record.index]=record.type.endsWith("List")?__webglBufferSlots.list(record.value,record.type):__webglBufferSlots.bytes(record.value);}
- if(name==="readPixels"){if(signature[1][6]==="GLintptr"){__webglCall(state,name,args,extra);return;}const destination=values[6];if(destination!==null&&destination!==undefined)extra.elementSize=extra.bufferStates[6].elementSize;const result=__webglCall(state,name,args,extra);if(result!==null&&destination!=null)__webglBufferSlots.write(destination,result);return;}
+ if(name==="readPixels"){if(signature[1][6]==="GLintptr"){__webglCall(state,name,args,extra);return;}const destination=values[6];if(destination!=null){
+  extra.elementSize=extra.bufferStates[6].elementSize;
+  if((args[5]>>>0)===0x1406)extra.float32Destination=__webglBufferSlots.typedList(destination,"Float32List");
+ }const result=__webglCall(state,name,args,extra);if(result!==null&&destination!=null)__webglBufferSlots.write(destination,result);return;}
  if(name==="getBufferSubData"){const destination=values[2],result=__webglCall(state,name,args,extra);if(result!==null)__webglBufferSlots.write(destination,result);return;}
 	const result=__webglCall(state,name,args,extra);if(signature[2].endsWith("undefined"))return;
  if(signature[2]==="WebGLActiveInfo?"||signature[2]==="WebGLShaderPrecisionFormat?")return __webglReflectionRecord(result,signature[2].slice(0,-1));

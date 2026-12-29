@@ -51,6 +51,17 @@ fn test_public_read_pixels_retains_source_body_owner_and_real_readback_after_err
 			assert read_pixels_public_selected_viewport() == [i32(1), 2, 3, 4]!
 			assert context.get_error() == webgl.invalid_operation
 		}
+		if kind == 'webgl' {
+			assert runtime.evaluate_host(r'(function(){
+				const integers=new Uint32Array(4).fill(123);
+				Object.defineProperty(integers,Symbol.toStringTag,{value:"Float32Array"});
+				for(const destination of [integers,new DataView(integers.buffer)]){
+					gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,destination);
+					if(gl.getError()!==gl.INVALID_OPERATION)return false;
+				}
+				return integers.join(",")==="123,123,123,123";
+			})()')! == 'true'
+		}
 		if kind == 'webgl2' {
 			other.native.make_current()
 			runtime.evaluate_host('gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,4);')!

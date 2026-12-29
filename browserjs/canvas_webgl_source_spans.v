@@ -24,6 +24,13 @@ fn wg_normalize_source_spans(mut context webgl.WebGLRenderingContext, method str
 		return none
 	}
 	if method == 'readPixels' && wg_arg(args, 6) is []json2.Any {
+		// A Uint32Array has the same stride as Float32Array. Use the typed
+		// array brand captured by the binding before copying any pixels.
+		if context.version == .webgl1 && wg_u32(wg_arg(args, 5)) == webgl.gl_float
+			&& !wg_bool(request['float32Destination'] or { json2.Any(false) }) {
+			context.set_error(webgl.invalid_operation)
+			return none
+		}
 		witness := wg_buffer_witness(request, 6, []u8{})
 		if witness.detached || witness.out_of_bounds {
 			context.set_error(webgl.invalid_operation)
