@@ -118,6 +118,18 @@ fn decode_browser_navigation_response(body string, content_type string) (string,
 
 fn loaded_browser_navigation_input(loaded LoadedPage) (string, ?string) {
 	if loaded.javascript_url_source != none { return loaded.markup, ?string('UTF-8') }
+	// Local files arrive as bytes. Decode a marked file once, leaving unmarked
+	// files and Unicode string inputs on their existing paths.
+	if loaded.url.starts_with('file:') {
+		bytes := unsafe { loaded.markup.str.vbytes(loaded.markup.len) }
+		if label := encoding.bom_sniff(bytes) {
+			decoder := encoding.TextDecoder.construct(label, encoding.TextDecoderOptions{}) or {
+				panic(err)
+			}
+			markup := decoder.decode(bytes, encoding.TextDecodeOptions{}) or { panic(err) }
+			return markup, ?string(label)
+		}
+	}
 	if loaded.url.starts_with('http://') || loaded.url.starts_with('https://') {
 		markup, encoding_name := decode_browser_navigation_response(loaded.markup,
 			loaded.content_type)

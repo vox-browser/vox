@@ -1,5 +1,6 @@
 module main
 
+import dom
 import encoding
 import html
 import platform
@@ -58,4 +59,47 @@ fn test_navigation_input_keeps_the_optional_response_encoding() {
     })
     assert markup == '<p>local</p>'
     assert charset == none
+}
+
+fn test_local_file_navigation_decodes_only_the_leading_byte_order_mark() {
+	for sample in [
+		['\ufeff<!doctype html><p>✓\ufeff</p>', '<!doctype html><p>✓\ufeff</p>', 'UTF-8'],
+		['\ufeff\ufeff<p>日本語</p>', '\ufeff<p>日本語</p>', 'UTF-8'],
+		['\xff\xfeA\x00\xff\xfe', 'A\ufeff', 'UTF-16LE'],
+		['\xfe\xff\x00A\xfe\xff', 'A\ufeff', 'UTF-16BE'],
+		['\xff\xfe', '', 'UTF-16LE'],
+	] {
+		loaded := LoadedPage{
+			url: 'file:///input.html'
+			markup: sample[0]
+			content_type: 'text/html; charset=windows-1252'
+		}
+		// Preload discovery and navigation independently read the original bytes.
+		for _ in 0 .. 2 {
+			markup, charset := loaded_browser_navigation_input(loaded)
+			assert markup == sample[1]
+			assert (charset or { panic('missing BOM encoding') }) == sample[2]
+		}
+	}
+}
+
+fn test_navigation_keeps_unicode_literals_and_unmarked_files_intact() {
+	for loaded in [
+		LoadedPage{url: 'file:///plain.html', markup: '<p>\ufeff✓</p>'},
+		LoadedPage{url: 'about:srcdoc', markup: '\ufeff<p>literal</p>'},
+	] {
+		markup, charset := loaded_browser_navigation_input(loaded)
+		assert markup == loaded.markup
+		assert charset == none
+	}
+	mut source := dom.Document.create(dom.url_about_blank())
+	defer { source.finalize() }
+	literal := '\ufeff<p>javascript result</p>'
+	markup, charset := loaded_browser_navigation_input(LoadedPage{
+		url: 'file:///source.html'
+		markup: literal
+		javascript_url_source: source
+	})
+	assert markup == literal
+	assert (charset or { panic('missing string encoding') }) == 'UTF-8'
 }
