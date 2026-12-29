@@ -93,6 +93,9 @@ fn convert_bitmap_for_upload(source TexImageSourceFrame, format GLenum, type_ GL
 // variants, followed by HostWebGLContext's robust native upload operation.
 pub fn (mut context WebGLRenderingContext) tex_image2d_source(target GLenum, level int, internal_format int, format GLenum, type_ GLenum, source WebGLTextureImageSource, destination_size ?WebGLIntSize, border int) ! {
 	context.native.make_current()
+	if !context.validate_tex_image2d_internal_format(GLenum(internal_format)) {
+		return
+	}
 	if border != 0 {
 		context.set_error(invalid_value)
 		return

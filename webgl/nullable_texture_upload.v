@@ -4,6 +4,9 @@ module webgl
 
 pub fn (mut context WebGLRenderingContext) tex_image2d_null(target GLenum, level int, internal_format int, width int, height int, border int, format GLenum, type_ GLenum) {
 	context.native.make_current()
+	if !context.validate_tex_image2d_internal_format(GLenum(internal_format)) {
+		return
+	}
 	if context.version == .webgl2 {
 		context.command('tex_image2d', target, level, internal_format, width, height, border, format, type_, 0)
 		C.vox_gl_tex_image2d(target, level, internal_format, width, height, border, format, type_, 0, unsafe { nil })

@@ -61,8 +61,21 @@ pub fn (mut context WebGLRenderingContext) compressed_tex_sub_image2d(target GLe
 	C.vox_gl_compressed_tex_sub_image2d(target,level,x_offset,y_offset,width,height,format,data.len,data.data)
 }
 
+// WebGL 1 accepts only unsized internal formats, even when the underlying
+// graphics service supports sized ones. Validate before reading the source.
+fn (mut context WebGLRenderingContext) validate_tex_image2d_internal_format(internal_format GLenum) bool {
+	if context.version == .webgl1 && internal_format !in [alpha, luminance, luminance_alpha, rgb, rgba] {
+		context.set_error(invalid_value)
+		return false
+	}
+	return true
+}
+
 pub fn (mut context WebGLRenderingContext) tex_image2d(target GLenum, level int, internal_format GLenum, width int, height int, border int, format GLenum, type_ GLenum, pixels []u8) {
 	context.native.make_current()
+	if !context.validate_tex_image2d_internal_format(internal_format) {
+		return
+	}
 	texture_data := context.texture_data_for_2d_upload(pixels, width, height, format, type_) or {
 		context.set_error(invalid_operation)
 		return
