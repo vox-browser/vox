@@ -4,6 +4,8 @@ module css
 import dom
 import os
 
+const check_generated_declaration_first = os.getenv('VOX_GENERATED_DECLARATION_FIRST') != '0'
+const trace_generated_declaration_first = os.getenv('VOX_TRACE_GENERATED_DECLARATION_FIRST') == '1'
 const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
@@ -68,6 +70,18 @@ fn generated_pseudo_subject_attributes_match(candidate &MatchingRule, element &d
 	return true
 }
 
+// Read the live declaration on each visit. CSSOM mutations can change
+// content eligibility without changing the selector or its bucket.
+@[inline]
+fn generated_rule_may_set_content(candidate &MatchingRule) bool {
+	rule := candidate.rule or { return true }
+	if rule.deferred_declaration_ != unsafe { nil } {
+		return rule.deferred_declaration_.may_set_content()
+	}
+	declaration := rule.declaration_ or { return true }
+	return declaration_may_set_content_without_parsing(declaration)
+}
+
 fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElement,
 	pseudo PseudoElement, computer &StyleComputer) bool {
 	selected := pseudo_subject_rule_cache_for_type(cache, pseudo) or { return false }
@@ -75,6 +89,10 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 	for {
 		bucket := buckets.next() or { break }
 		for candidate in bucket {
+			if check_generated_declaration_first && !generated_rule_may_set_content(candidate) {
+				if trace_generated_declaration_first { eprintln('VOX_GENERATED_DECLARATION_FIRST') }
+				continue
+			}
 			recorded := if target := candidate.pseudo_element { target == pseudo } else { false }
 			if !recorded && !style_scope_selector_targets_pseudo_element(candidate.selector, pseudo) {
 				continue
@@ -89,12 +107,8 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 				&& !generated_pseudo_subject_attributes_match(candidate, element.element()) {
 				continue
 			}
-			rule := candidate.rule or { return true }
-			if rule.deferred_declaration_ != unsafe { nil } {
-				if rule.deferred_declaration_.may_set_content() { return true }
-			} else {
-				declaration := rule.declaration_ or { return true }
-				if declaration_may_set_content_without_parsing(declaration) { return true }
+			if check_generated_declaration_first || generated_rule_may_set_content(candidate) {
+				return true
 			}
 		}
 	}

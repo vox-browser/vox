@@ -272,3 +272,29 @@ fn test_seeded_recompute_rechecks_absent_generated_content_after_class_changes()
 		}
 	}
 }
+
+fn test_generated_content_rechecks_live_declaration_and_attribute_in_same_bucket() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut element := document.create_element('div')!
+	element.set_attribute_value('title', 'yes')
+	add_document_author_style_sheet(document, '*::before{color:red}div[title=yes]::before{padding:2px}')
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	before := dom.AbstractElement.new(element, dom.PseudoElement.before)
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+	sheet := css_author_style_sheets_for(document).sheets[0]
+	mut declaration := sheet.css_rules().rules[1].style()?
+	declaration.set_property('content', '"added"', '')!
+	assert !scope.generated_pseudo_has_no_content_candidates(before, computer)
+	element.set_attribute_value('title', 'no')
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+	element.set_attribute_value('title', 'yes')
+	declaration.remove_property('content')!
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+	declaration.set_property('all', 'initial', '')!
+	assert !scope.generated_pseudo_has_no_content_candidates(before, computer)
+}
