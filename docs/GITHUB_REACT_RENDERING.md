@@ -9264,3 +9264,120 @@ After restoring the default in `ff64736a2`, the shaping suite passed again
 with the switch unset and enabled under default GC and `-gc none`
 (all guard and test exits zero). No new browser timing is attributed
 to that build.
+
+### LibJS iterator dispatch reuse (2026-12-29)
+
+Commit `a866c0e0c` remembers the native step function after a successful
+lookup on an iterator record. A host replacement of the method object's
+callable forces fresh dispatch. Replacing the iterator's next property
+only affects subsequent acquisitions. The fast path leaves the live
+collection, stack and budget checks in place.
+
+Used V 0.5.3 b8ab354 with guarded `v -memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` and the repository module path.
+The initial test compile exited 1 for calling to_boolean on a bool.
+After correction, map_intrinsics and iterator passed under default GC
+and `-gc none`. map_intrinsics also passed with `-prealloc -gc none`.
+Both `VOX_LIBJS_CAPTURE_NATIVE_STEP=1` and `=0` ran under 3 GiB runtime
+guards, with zero exits.
+
+Guarded `v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v
+--all` exited 1 with 7/100 exact against local Ladybird `963d46a829f`.
+Those fixtures expect bindings. Vox commit `0c1bdfa67` switched to
+syntax-only identifiers following upstream `294a17aa0c3`. A separate
+comparison using that revision's Git blobs matched 99/100 identical
+inputs. The remaining property-key-arguments dump adds a
+`might-need-arguments` annotation. That revision's extra
+arrow-this-in-nested-function input was absent locally and untested.
+Neither comparison changed the fixtures.
+
+Object creation tests also passed with default GC and no GC. The shared
+33-unit parallel production build verified head `a866c0e0c`, dirty input
+hash `fee67496c4202d29` and executable `c4b7138ce811e921`. Same library,
+Brave, archive and reference pins as the preceding comparison. Fresh
+private profiles and HTTP caches, retained OS caches, scripts on,
+1024 × 768 at 1× with one second to settle. Separate LibJS diagnostics
+showed 47,540 reused steps against zero in control, generations 1197
+and 1153, no native cache hits and no JSC context.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed --screenshot-scale 1 --settle-seconds 1 --repeat 7 --control-env VOX_LIBJS_CAPTURE_NATIVE_STEP=0`
+
+| Setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| candidate | 6701, 7578, 7929, 9859, 9427, 5249, 5872 | 28645800582, 29421171265, 29731856746, 29937854995, 28652618244, 28097000236, 28201807234 | 4350, 4531, 4609, 4996, 4783, 4164, 4262 |
+| control | 7587, 7170, 7322, 8938, 6980, 7786, 7789 | 29403549948, 28849447646, 28316733685, 29340672410, 28053956949, 29484352984, 28301875997 | 4595, 4380, 4393, 4702, 4301, 4625, 4467 |
+
+The candidate won three pairs. Median elapsed time was 7578 ms against
+7587 ms and median CPU was 4531 ms against 4467 ms. All 14 PNGs matched.
+Load ranged from 127 to 154 on 18 CPUs.
+
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7 --timeout 180`
+measured fresh launch through document PNG including startup and window
+setup. Vox includes audit and teardown. Brave ends at CDP delivery before
+audit and teardown. Process-tree instruction observations are lower
+bounds for both and exclude GPU and external services.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 8127, 6429, 6466, 6814, 5286, 6818, 6074 | 28508406464, 28413802947, 29062035481, 28431560992, 29346461647, 28608970884, 28677351884 | 1, 1, 1, 1, 1, 0, 0 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 5355, 5532, 3506, 3649, 3136, 3319, 3496 | 20037648749, 19489270579, 20338888362, 20874866709, 21085258715, 21190698897, 20995525084 | 3, 1, 2, 1, 1, 2, 1 | 2, 0, 0, 0, 0, 0, 0 |
+
+Brave won all seven pairs. Median elapsed time was 6466 ms for Vox and
+3506 ms for Brave. Median observed instructions were 28,608,970,884 and
+20,874,866,709. Highest Vox over lowest Brave was 2.591 for time and
+1.506 for observed instructions. Load ranged from 100 to 158. Brave's
+first teardown watchdog fired. All content audits passed. Vox missed
+its reference by 67,316 pixels and Brave by 76,888. Comparison exit 1,
+other measurement drivers and guard 0.
+
+Live GitHub showed generation 1003 with 75 modules, no native hits,
+no JSC context, 36 rows, 54 commit links, latest commit and README.
+All ten SVG checks passed (driver and guard 0). Smoke passed 8/11
+(driver and guard 1) with the same inline-node, ordered-list and
+text-decorations failures.
+
+#### Same binary after a host restart
+
+All pins still matched. The following separate measurements retain
+the earlier high-load cohort. The 2× diagnostic used the same paired
+command with `--screenshot-scale 2 --settle-seconds 0`. A separate
+trace recorded 47,515 reused steps, LibJS generation 1154, zero native
+cache hits and no JSC context. Load ranged from 9 to 27 at 2× and
+31 to 87 in the subsequent 1× run with one second to settle.
+
+| Scale and setting | Launch to PNG ms | Observed instructions | Process CPU ms |
+| --- | --- | --- | --- |
+| 2× candidate | 3052, 2532, 2622, 2428, 2570, 2418, 2903 | 27998233127, 28072476492, 27774526665, 27779054840, 28259378269, 28190941085, 27374818294 | 3638, 3169, 3214, 3030, 3193, 3029, 3110 |
+| 2× control | 2597, 2516, 2419, 2502, 2529, 2429, 2425 | 27742141108, 28554867319, 27808679324, 28424314293, 27924163971, 27674914577, 27950695309 | 3228, 3188, 3076, 3149, 3181, 3044, 3215 |
+| 1× candidate | 3810, 4010, 3911, 4402, 4427, 4303, 4596 | 28245525063, 27980009017, 27976111097, 29436686486, 27806002592, 29104774997, 28118758201 | 3537, 3795, 3764, 4482, 4192, 4316, 4177 |
+| 1× control | 3643, 3977, 3920, 4026, 4460, 4463, 4387 | 28009546479, 29071385365, 28050080748, 28235368525, 28307095636, 28193917270, 28230221976 | 3407, 3791, 3788, 3913, 4213, 4241, 4150 |
+
+The candidate won two pairs at 2× and three at 1×. Median elapsed
+time rose from 2502 to 2570 ms at 2× and from 4026 to 4303 ms at 1×.
+Median process CPU fell from 3181 to 3169 ms and rose from 3913 to 4177 ms
+respectively. All captures matched within each scale. Removed the cache
+and its callable flag after the three inconclusive or slower cohorts.
+Kept the two regression tests. The following seven pairs used the
+experimental build before removal, with the same launch boundaries.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | --- | --- | --- |
+| vox | 5579, 5469, 5629, 5345, 4776, 5068, 5064 | 29435826844, 28407619444, 30127605311, 28264378024, 28161586953, 28202362176, 28256682133 | 1, 1, 1, 0, 1, 1, 1 | 0, 0, 0, 0, 0, 0, 0 |
+| brave | 3997, 4158, 3203, 2817, 3285, 3103, 3029 | 21911663728, 20991140447, 20844700315, 20900070308, 21112489636, 20763194917, 20831102029 | 3, 3, 1, 0, 1, 2, 1 | 0, 0, 2, 0, 0, 0, 2 |
+
+Brave won all seven pairs again. Median launch time was 5345 ms for Vox
+and 3203 ms for Brave. Median observed instructions were 28,264,378,024
+and 20,900,070,308. Highest Vox over lowest Brave was 1.998 for time
+and 1.451 for observed instructions. Load had risen to 85–102.
+All content audits passed. Vox missed its reference by 67,316 pixels,
+Brave by 76,888–76,889. Brave teardown watchdogs fired in pairs 2 and
+6 (zero based). Comparison exit 1, other drivers and guard 0. Both
+browser cohorts showed LibJS execution without JSC on every Vox audit.
+Neither qualifies for a performance claim.
+
+Rollback `c79ecbdd9` restored the prior runtime. Both new tests passed
+in map_intrinsics under default GC, no GC and preallocation (guard and
+test exits 0). The exact AST rerun had identical per-case results, exit
+1. No browser timings above are attributed to the rollback. Local
+receipts are `docs/performance/github-libjs-20261229-1744.json` and
+`docs/performance/github-libjs-20261229-1744-quiet.json`.
