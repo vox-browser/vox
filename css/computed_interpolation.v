@@ -16605,7 +16605,23 @@ pub fn (s &StyleComputer) compute_custom_properties(mut computed_properties Comp
 		if abstract_element.document().get_registered_custom_property(name) != none {
 			value := s.compute_animated_custom_property_value(abstract_element, computed_properties,
 				name, computed_value.materialize())
-			computed_value = ComputedCustomPropertyValue{existing_value: value}
+			// Registered syntax converts tokens to typed values, which do not
+			// carry attr() taint. Keep the computed units and the taint together
+			// for subsequent var() substitutions and style range comparisons.
+			if computed_value.kind == .substituted && contains_attr_tainted_value(computed_value.tokens) {
+				typed := style_query_typed_value(value)
+				if typed is GuaranteedInvalidStyleValue {
+					computed_value = ComputedCustomPropertyValue{kind: .guaranteed_invalid}
+				} else {
+					computed_value = ComputedCustomPropertyValue{
+						kind: .substituted
+						tokens: mark_as_attr_tainted(typed.tokenize())
+						base_url: value.base_url
+					}
+				}
+			} else {
+				computed_value = ComputedCustomPropertyValue{existing_value: value}
+			}
 		}
 		mut serialized_value := ?&dom.CSSStyleValue_(none)
 		if parent := parent_data {

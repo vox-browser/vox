@@ -675,18 +675,14 @@ fn comparable_style_range_value(value StyleValue, computation_context Computatio
 	}
 }
 
-fn style_range_numeric_type_is_dimension(type_ StyleRangeNumericType) bool {
-	return type_ !in [.number, .percentage]
-}
-
 fn style_range_types_can_compare(left StyleRangeComparableValue, right StyleRangeComparableValue) bool {
 	if left.type_ == right.type_ {
 		return true
 	}
 	left_is_unitless_zero := left.type_ == .number && left.value == 0
 	right_is_unitless_zero := right.type_ == .number && right.value == 0
-	return (left_is_unitless_zero && style_range_numeric_type_is_dimension(right.type_))
-		|| (right_is_unitless_zero && style_range_numeric_type_is_dimension(left.type_))
+	return (left_is_unitless_zero && right.type_ == .length)
+		|| (right_is_unitless_zero && left.type_ == .length)
 }
 
 fn compare_style_range_values(left StyleRangeComparableValue, comparison MediaFeatureComparison, right StyleRangeComparableValue) bool {
@@ -743,8 +739,11 @@ fn evaluate_style_range_value(range_value StyleRangeValue, element dom.AbstractE
 			return none
 		}
 
-		computed_dom_value := compute_value_of_custom_property_with_guarded_contexts(element,
-			property_name, mut guarded_contexts)
+		// Read the substituted tokens before registered syntax converts them
+		// to a dimension and loses their attribute taint. The comparable
+		// value below still applies the registration and resolves units.
+		computed_dom_value := resolve_computed_custom_property_value(element,
+			property_name, mut guarded_contexts).materialize()
 		computed_tokens := style_query_typed_value(computed_dom_value).tokenize()
 		record_style_range_attr_taint(computed_tokens, context)
 		registration := document.get_registered_custom_property(property_name)

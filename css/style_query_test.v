@@ -201,6 +201,7 @@ fn test_style_ranges_parse_serialize_and_collect_requirements() {
 	for source in [
 		'5 > 3',
 		'0 = 0px',
+		'0px = 0',
 		'--length >= calc(1em + 2px)',
 		'3 < --number <= 5',
 		'10px <= calc(10em + 20em) < 400px',
@@ -262,6 +263,7 @@ fn test_style_ranges_evaluate_numeric_values_and_custom_properties() {
 		'5 > 3',
 		'0 = 0',
 		'0 = 0px',
+		'0px = 0',
 		'0 < 3px',
 		'5.5 > 3.3',
 		'10em > 3px',
@@ -287,6 +289,12 @@ fn test_style_ranges_evaluate_numeric_values_and_custom_properties() {
 
 	for query in [
 		'0 = 0%',
+		'0 = 0deg',
+		'0s = 0',
+		'0 < 1khz',
+		'1dppx > 0',
+		'--angle > 0',
+		'0 < --time',
 		'3px > 3',
 		'3em > 3deg',
 		'1px >= 1%',
