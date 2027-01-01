@@ -10,8 +10,8 @@ $if !vox_ui2 ? {
 			mut owner := unsafe { address_bar_owner }
 			owner.app = app
 			if ui.embedded_elements_event(event) {
+				owner.app = app.active_browser_tab()
 				app.note_portable_chrome_input_consumed(event.typ)
-				if event.typ == .mouse_down { app.suppress_next_click_for_chrome = true }
 				request_browser_frame()
 				return true
 			}
@@ -21,8 +21,15 @@ $if !vox_ui2 ? {
 }
 
 // GG invokes its typed callbacks after event_fn, even when UI2 consumed the
-// event. Keep the same keystroke from editing the address or firing twice.
+// event. A chrome shortcut or click can open, close, or select another tab
+// before GG dispatches click_fn, char_fn, or keydown_fn to the active tab,
+// so record the suppression on the active tab after handling the event.
 fn (mut app BrowserApp) note_portable_chrome_input_consumed(kind sapp.EventType) {
-	if kind == .key_down { app.suppress_next_key_for_chrome = true }
-	if kind == .char { app.suppress_next_character_for_chrome = true }
+	mut target := app.active_browser_tab()
+	match kind {
+		.key_down { target.suppress_next_key_for_chrome = true }
+		.char { target.suppress_next_character_for_chrome = true }
+		.mouse_down { target.suppress_next_click_for_chrome = true }
+		else {}
+	}
 }

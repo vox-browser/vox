@@ -422,6 +422,39 @@ fn test_tab_keyboard_dispatch_runs_before_address_and_page_editing() {
 	assert voidptr(app.active_browser_tab()) == voidptr(app)
 }
 
+fn test_portable_chrome_tab_shortcuts_suppress_followup_keydown_on_active_tab() {
+	mut app := browser_tabs_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	// Simulate portable UI2 handling Ctrl+T during event_fn, then GG
+	// delivering the same key to keydown_fn on the newly active tab.
+	app.activate_tab_chrome('tab-new')
+	app.note_portable_chrome_input_consumed(.key_down)
+	assert !app.suppress_next_key_for_chrome
+	mut second := app.active_browser_tab()
+	assert voidptr(second) != voidptr(app)
+	assert second.suppress_next_key_for_chrome
+	second.handle_key(.t, .ctrl)
+	assert app.tabs.pages.len == 2
+	// A subsequent distinct Ctrl+T still opens one tab.
+	second.handle_key(.t, .ctrl)
+	assert app.tabs.pages.len == 3
+	// Simulate portable UI2 handling Ctrl+W on the third tab, then GG
+	// delivering the same key to keydown_fn on the newly selected tab.
+	mut third := app.active_browser_tab()
+	third.activate_tab_chrome('tab-close')
+	third.note_portable_chrome_input_consumed(.key_down)
+	mut remaining := app.active_browser_tab()
+	assert remaining.suppress_next_key_for_chrome
+	remaining.handle_key(.w, .ctrl)
+	assert app.tabs.pages.len == 2
+	// Portable UI2 mouse-down actions that switch tabs suppress click_fn on
+	// the newly active tab without leaving stale state on the previous tab.
+	remaining.activate_tab_chrome('tab-select:0')
+	remaining.note_portable_chrome_input_consumed(.mouse_down)
+	assert !remaining.suppress_next_click_for_chrome
+	assert app.active_browser_tab().suppress_next_click_for_chrome
+}
+
 fn test_modified_link_pointer_dispatch_opens_a_background_tab() {
 	mut app := browser_tabs_test_app()
 	defer { browser_tabs_test_cleanup(mut app) }
