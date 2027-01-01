@@ -9,7 +9,7 @@ fn test_ram_label_formats_current_memory_and_unavailable_readings() {
 
 fn test_memory_snapshot_reads_the_running_process_footprint() {
 	snapshot := memory_snapshot()
-	$if darwin || linux {
+	$if darwin || linux || windows {
 		assert snapshot.available
 		assert snapshot.bytes > 0
 		assert !snapshot.ram_label().contains('unavailable')

@@ -1,7 +1,8 @@
 module processmetrics
 
 // The browser hosts the document, JavaScript and renderer in one process.
-// This is the physical footprint on macOS and current resident memory on Linux.
+// This is the physical footprint on macOS, current resident memory on Linux,
+// and private committed memory on Windows.
 pub struct MemorySnapshot {
 pub:
 	bytes     u64
