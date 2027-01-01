@@ -21,10 +21,22 @@ $if test {
 	}
 }
 
+// Top-level literal HTML launches use about:srcdoc without a creator document;
+// supply a fresh opaque origin so html.determine_the_origin() keeps its spec
+// assertion for iframe srcdoc navigations while CLI HTML launches succeed.
+fn browser_navigation_origin(document_url dom.URL, initiator_origin ?dom.Origin) dom.Origin {
+	source_origin := if initiator_origin == none && html.url_matches_about_srcdoc(document_url) {
+		?dom.Origin(dom.origin_create_opaque())
+	} else {
+		initiator_origin
+	}
+	return html.determine_the_origin(document_url, html.SandboxingFlagSet{}, source_origin)
+}
+
 // The source navigation reuse decision requires the actual prior Document,
 // independently of the initiator origin used by determine_the_origin().
 fn parse_browser_navigation_document_with_previous(markup string, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document) &dom.Document {
-	origin := html.determine_the_origin(document_url, html.SandboxingFlagSet{}, initiator_origin)
+	origin := browser_navigation_origin(document_url, initiator_origin)
 	mut document := create_browser_navigation_document(document_url, origin, previous, none) or {
 		panic(err)
 	}
@@ -236,7 +248,7 @@ fn create_browser_navigation_document_input_with_response(document_encoding ?str
 	defer {
 		platform.arena_phase_end('html_parse', phase_mark)
 	}
-	origin := html.determine_the_origin(document_url, html.SandboxingFlagSet{}, initiator_origin)
+	origin := browser_navigation_origin(document_url, initiator_origin)
 	mut document := create_browser_navigation_document(document_url, origin, previous, page) or {
 		panic(err)
 	}

@@ -103,3 +103,27 @@ fn test_navigation_keeps_unicode_literals_and_unmarked_files_intact() {
 	assert markup == literal
 	assert (charset or { panic('missing string encoding') }) == 'UTF-8'
 }
+
+fn test_initial_command_line_html_loads_about_srcdoc_with_opaque_origin() {
+	page_url, markup, source_label := initial_document('<!doctype html><title>CLI</title><p id="msg">hello</p>')
+	assert page_url == 'about:srcdoc'
+	assert source_label == 'command-line HTML'
+	document_url := dom.dom_url_parse(page_url, dom.url_about_blank(), 'UTF-8') or {
+		panic('failed to parse about:srcdoc')
+	}
+	prepared := prepare_loaded_browser_navigation_document(LoadedPage{
+		url:          page_url
+		markup:       markup
+		status:       'Loaded locally'
+		content_type: 'text/html'
+	}, document_url, none, none, none, false)
+	mut document := prepared.document
+	defer { document.finalize() }
+	parse_prepared_browser_navigation_document(prepared)
+	assert document.url_string() == 'about:srcdoc'
+	assert document.origin().is_opaque()
+	msg := document.get_element_by_id('msg') or { panic('missing parsed CLI paragraph') }
+	assert (msg.as_node().text_content() or { '' }) == 'hello'
+	initiator := dom.URL{ value: 'https://example.test/' }.origin()
+	assert browser_navigation_origin(document_url, initiator) == initiator
+}
