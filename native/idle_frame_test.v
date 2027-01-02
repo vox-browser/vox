@@ -34,3 +34,14 @@ fn test_idle_frames_refresh_periodically() {
 	assert state.drawn == 2
 	assert state.skipped == 1
 }
+
+fn test_idle_refresh_runs_from_the_end_of_a_slow_replay() {
+	mut state := IdleFrameState{}
+	key := IdleFrameKey{ page: 1 }
+	finished := 3 * idle_frame_refresh_ns
+	assert !state.unchanged(key, 0)
+	state.finish_replay(finished)
+	assert state.replay_ns == finished
+	assert state.unchanged(key, finished + 1)
+	assert !state.unchanged(key, finished + idle_frame_refresh_ns)
+}

@@ -474,6 +474,7 @@ mut:
 	force_dark_images                   map[string]&gg.Image
 	portable_raster_images              []PortableRasterImage
 	portable_raster_image_index         int
+	portable_background_rasters         []PortableBackgroundRaster
 	portable_web_font_textures          [portable_web_font_texture_slots]PortableWebFontTexture
 	portable_web_font_scroll_textures   &PortableWebFontScrollTextures = unsafe { nil }
 	portable_svg_rasters                &PortableSVGRasters = unsafe { nil }
@@ -8498,6 +8499,7 @@ fn (mut app BrowserApp) draw() {
 		processmetrics.instruction_checkpoint('frame_chrome_updated')
 	}
 	end_browser_frame(app.ctx)
+	$if windows && sokol_d3d11 ? { finish_portable_idle_replay() }
 	$if linux || windows { app.finish_portable_canvas_frame() }
 	if submission_claim.installation != 0 {
 		app.stage_native_document_submission(submission_claim)

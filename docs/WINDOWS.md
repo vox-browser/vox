@@ -259,7 +259,9 @@ portable chrome. The tab loading icon steps every 80 ms because each step
 replays the page.
 
 Set `VOX_DISABLE_IDLE_FRAME_SKIP=1` to replay every frame for comparison, and
-`VOX_IDLE_FRAME_DIAGNOSTICS=1` to log drawn and skipped frames once per second.
+`VOX_IDLE_FRAME_DIAGNOSTICS=1` (or a file path) to log drawn and skipped frames
+and replay time once per second. Replays reuse unchanged gradient and box-shadow
+rasters; `VOX_DISABLE_PORTABLE_BACKGROUND_REUSE=1` rasterizes gradients again.
 The status bar's RAM label shows the process working set.
 
 `hn-memory.exe` accepts another page and its exact document title, and reports

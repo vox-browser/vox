@@ -5,7 +5,9 @@ import os
 import time
 
 const disable_idle_frame_skip = os.getenv('VOX_DISABLE_IDLE_FRAME_SKIP') == '1'
-const idle_frame_diagnostics = os.getenv('VOX_IDLE_FRAME_DIAGNOSTICS') == '1'
+// '1' reports to stderr; any other value names a file to append to, because a
+// Windows GUI process often has no usable stderr.
+const idle_frame_diagnostics = os.getenv('VOX_IDLE_FRAME_DIAGNOSTICS')
 
 // Repaint at this interval even without a request. It bounds how long a
 // portable control that changed without asking for a frame can look stale.
@@ -38,6 +40,7 @@ mut:
 	drawn       u64
 	skipped     u64
 	reported_at i64
+	replay_ns   i64
 }
 
 // Report whether the displayed frame is still current. Otherwise record the
@@ -55,6 +58,23 @@ fn (mut state IdleFrameState) unchanged(key IdleFrameKey, now i64) bool {
 	return false
 }
 
+// The refresh interval runs from the end of a replay. Timed from its start, a
+// page that takes longer than the interval to draw would never be skipped.
+fn (mut state IdleFrameState) finish_replay(now i64) {
+	state.replay_ns += now - state.painted_at
+	state.painted_at = now
+}
+
+fn report_idle_frame(message string) {
+	if idle_frame_diagnostics == '1' {
+		eprintln(message)
+		return
+	}
+	mut file := os.open_append(idle_frame_diagnostics) or { return }
+	file.writeln(message) or {}
+	file.close()
+}
+
 $if windows {
 	fn C.native_browser_wakes() i32
 	fn C.native_request_browser_repaint()
@@ -68,6 +88,9 @@ $if windows {
 		if disable_idle_frame_skip || app.screenshot_path != '' || app.scroll_profile.enabled
 			|| !app.initial_window_frame_presented
 			|| (app.document != unsafe { nil } && !app.document_presented) {
+			if idle_frame_diagnostics != '' {
+				report_idle_frame('VOX_IDLE_FRAME ineligible window_presented=${app.initial_window_frame_presented} document=${app.document != unsafe { nil }} document_presented=${app.document_presented}')
+			}
 			return false
 		}
 		mut state := unsafe { portable_idle_frames }
@@ -87,10 +110,14 @@ $if windows {
 			page_top:         f64(app.page_top())
 			scrollbars:       f64(app.overlay_scrollbars.paint_opacity)
 		}, now)
-		if idle_frame_diagnostics && now - state.reported_at >= i64(time.second) {
-			eprintln('VOX_IDLE_FRAME drawn=${state.drawn} skipped=${state.skipped} live=${live} loading=${app.browser_document_loading()} repaints=${C.native_browser_repaint_requests()} wakes=${C.native_browser_wakes()} revision=${app.stationary_document_revision()} generation=${app.paint_generation}')
+		if idle_frame_diagnostics != '' && now - state.reported_at >= i64(time.second) {
+			report_idle_frame('VOX_IDLE_FRAME drawn=${state.drawn} skipped=${state.skipped} replay_ms=${state.replay_ns / time.millisecond} live=${live} loading=${app.browser_document_loading()} repaints=${C.native_browser_repaint_requests()} wakes=${C.native_browser_wakes()} revision=${app.stationary_document_revision()} generation=${app.paint_generation}')
 			state.reported_at = now
 		}
 		return unchanged
+	}
+	fn finish_portable_idle_replay() {
+		mut state := unsafe { portable_idle_frames }
+		state.finish_replay(time.sys_mono_now())
 	}
 }

@@ -141,6 +141,28 @@ fn (mut app BrowserApp) draw_raster_background(command &layout.PaintCommand, sou
 	} else {
 		none
 	}
+	fill := if command.kind == 'fill_gradient' {
+		css.Color{}
+	} else {
+		color := app.paint_colors.color(command.color, command.opacity)
+		css.Color{color.r, color.g, color.b, color.a}
+	}
+	opacity := if command.kind == 'fill_gradient' { command.opacity } else { 1.0 }
+	// Polygon and text coverage are not part of the key.
+	retained := !app.ctx.native_rendering && !disable_portable_background_reuse && !has_text_clip
+		&& (command.gradient_background_layer || command.points.len == 0)
+	key := if retained {
+		portable_background_raster_key(command, bounds, inverse, tiles, fill, opacity, rounded_clip)
+	} else {
+		PortableBackgroundRasterKey{}
+	}
+	if retained {
+		if pixels := app.retained_portable_background(key) {
+			app.draw_portable_raster_image(f32(f64(bounds.x) / scale), f32(f64(bounds.y) / scale),
+				bounds.width, bounds.height, pixels)
+			return
+		}
+	}
 	if !app.ctx.native_rendering && !disable_portable_gradient_ramp && !has_text_clip
 		&& tiles.len == 1 && (command.gradient_background_layer || command.points.len == 0) {
 		if gradient := command.gradient {
@@ -151,6 +173,7 @@ fn (mut app BrowserApp) draw_raster_background(command &layout.PaintCommand, sou
 				if clip := rounded_clip {
 					mut pixels := ramp.expand(bounds.width, bounds.height)
 					clip.apply_to_straight_rgba(mut pixels, bounds.width, bounds.height)
+					if retained { app.retain_portable_background(key, pixels) }
 					app.draw_portable_raster_image(f32(f64(bounds.x) / scale), f32(f64(bounds.y) / scale),
 						bounds.width, bounds.height, pixels)
 					return
@@ -161,13 +184,6 @@ fn (mut app BrowserApp) draw_raster_background(command &layout.PaintCommand, sou
 		}
 	}
 	mut pixels := []u8{len: bounds.width * bounds.height * 4}
-	fill := if command.kind == 'fill_gradient' {
-		css.Color{}
-	} else {
-		color := app.paint_colors.color(command.color, command.opacity)
-		css.Color{color.r, color.g, color.b, color.a}
-	}
-	opacity := if command.kind == 'fill_gradient' { command.opacity } else { 1.0 }
 	for tile in tiles {
 		geometry := if gradient := command.gradient {
 			portable_gradient_geometry(gradient, tile.rect)
@@ -217,6 +233,7 @@ fn (mut app BrowserApp) draw_raster_background(command &layout.PaintCommand, sou
 			return
 		}
 	}
+	if retained { app.retain_portable_background(key, pixels) }
 	app.draw_portable_raster_image(x, y,
 		bounds.width, bounds.height, pixels)
 }

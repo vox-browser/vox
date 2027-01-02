@@ -67,6 +67,7 @@ fn (mut app BrowserApp) invalidate_portable_raster_image(index int, retain_svg_c
 }
 
 fn (mut app BrowserApp) finish_portable_raster_images() {
+	app.finish_portable_background_rasters()
 	for app.portable_raster_images.len > app.portable_raster_image_index {
 		app.invalidate_portable_raster_image(app.portable_raster_images.len - 1, false)
 		slot := app.portable_raster_images.pop()
