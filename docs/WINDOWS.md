@@ -69,14 +69,14 @@ installation and the one-time environment setup followed by `v .`.
 Install current V, the latest upstream V UI and the MinGW development
 packages. Use `v install ui` for a new installation and `v up ui` to update it.
 The [V UI adapter guide](../tools/ui2/README.md) also covers separate checkouts.
-In an MSYS2 MinGW64 shell, the native packages are:
+In an MSYS2 UCRT64 shell, the native packages are:
 
 ```sh
-pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
-  mingw-w64-x86_64-icu \
-  mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
-  mingw-w64-x86_64-openssl \
-  mingw-w64-x86_64-curl
+pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-icu \
+  mingw-w64-ucrt-x86_64-harfbuzz mingw-w64-ucrt-x86_64-freetype \
+  mingw-w64-ucrt-x86_64-openssl \
+  mingw-w64-ucrt-x86_64-curl
 ```
 
 Provide a Windows `JavaScriptCore.dll` and its runtime dependencies. The
@@ -595,7 +595,7 @@ The Windows CI workflow runs `tools/native_gles_test.c` on Windows with the
 pinned Mesa runtime. It checks both WebGL versions, shader pixels and rejection,
 original shader source, robust context flags, zero-initialized resources,
 CPU/PBO bounds, errors and context ownership, and loaded Mesa modules. Run the
-same check in an MSYS2 MinGW64 shell after preparing dependencies:
+same check in an MSYS2 UCRT64 shell after preparing dependencies:
 
 ```sh
 sh tools/run_v_tool.sh prepare_windows_mesa
@@ -666,7 +666,7 @@ runtime-guard.exe 180000 3072 close-dump.out close-dump.err \
 ```
 
 The isolated HTTPS regression uses a temporary private CA without installing
-it into Windows' trust store. From an MSYS2 MinGW64 shell with Python and
+it into Windows' trust store. From an MSYS2 UCRT64 shell with Python and
 OpenSSL installed:
 
 ```sh

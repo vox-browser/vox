@@ -89,13 +89,13 @@ including the Xvfb window test and optional media dependencies.
 
 #### Windows (x86-64)
 
-Use an [MSYS2 MinGW64](https://www.msys2.org/) terminal with V and the
+Use an [MSYS2 UCRT64](https://www.msys2.org/) terminal with V and the
 compiler tools on `PATH`. Install:
 
 ```sh
-pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
-    mingw-w64-x86_64-icu mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
-    mingw-w64-x86_64-openssl mingw-w64-x86_64-curl
+pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkgconf \
+    mingw-w64-ucrt-x86_64-icu mingw-w64-ucrt-x86_64-harfbuzz mingw-w64-ucrt-x86_64-freetype \
+    mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-curl
 ```
 
 Also install [7-Zip](https://www.7-zip.org/) and put its `7z.exe` on `PATH`

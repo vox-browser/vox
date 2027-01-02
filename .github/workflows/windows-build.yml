@@ -71,12 +71,12 @@ jobs:
             !/pixel_tests/
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-curl
-            mingw-w64-x86_64-openssl mingw-w64-x86_64-freetype
-            mingw-w64-x86_64-python mingw-w64-x86_64-python-pillow
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pillow
             make git
       - name: Build pinned V for shader validation and native rendering
         id: windows_v
