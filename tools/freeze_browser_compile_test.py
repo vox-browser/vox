@@ -37,7 +37,7 @@ class FrozenCompilerFlagsTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Cannot pin linker library'):
             freeze.resolved_libraries([('option', ['-lMissingVoxLibrary'])], Path.cwd())
         # macOS supplies the WOFF2 decoder's library.
-        self.assertEqual(freeze.resolved_libraries([('option', ['-lcompression'])], Path.cwd()), [])
+        self.assertEqual(freeze.resolved_libraries([('option', ['-lcompression'])], Path.cwd()), {})
 
     def test_framework_stubs_follow_the_resolved_sdk_and_detect_a_new_shadow_framework(self):
         with tempfile.TemporaryDirectory() as directory:
