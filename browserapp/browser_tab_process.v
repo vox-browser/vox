@@ -150,6 +150,7 @@ fn (mut app BrowserApp) start_process_tabs() {
 	}
 	app.tabs.process_visible = folder == ''
 	app.tabs.spare_enabled = spare_process_tabs_enabled()
+	app.publish_session_bookmark_favicons()
 	app.watch_process_tabs()
 	if folder != '' {
 		app.tabs.process_initializing = true
@@ -435,6 +436,7 @@ fn (mut app BrowserApp) poll_process_tabs() {
 		}
 		session = app.tabs.session
 		app.tabs.process_initializing = true
+		app.publish_session_bookmark_favicons()
 		app.watch_process_tabs()
 	}
 	if app.tabs.close_after_replacement && !session.visible() && !app.holds_replaced_tab_window() {

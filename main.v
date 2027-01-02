@@ -5415,6 +5415,9 @@ fn browser_local_file_path(serialized_url string) ?string {
 
 fn (mut app BrowserApp) poll_background_resources() {
 	if app.state == .retired { return }
+	if app.poll_bookmark_favicon_results() {
+		request_browser_frame()
+	}
 	mut installed_stylesheets := app.request_script_inserted_stylesheets()
 	// Polled every frame: the URL lists stay unallocated until a resource
 	// completes, and the channel is only selected on when it holds results.

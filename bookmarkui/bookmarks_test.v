@@ -66,3 +66,24 @@ fn test_hidden_empty_error_and_narrow_bars_have_stable_ui2_layout() {
 	assert elements(narrow)[0].children[0].id == 'bookmarks-more'
 	assert elements(narrow)[1].children[1].frame.width >= 0
 }
+
+fn test_missing_or_blank_icon_paths_use_consistent_placeholder() {
+	state := State{
+		width:   800
+		height:  600
+		top:     60
+		visible: true
+		items:   [
+			Item{ title: 'TechCrunch', url: 'https://techcrunch.com/', icon: '' },
+			Item{ title: 'BlankPath', url: 'https://blank.example/', icon: '   ' },
+			Item{ title: 'Loaded', url: 'https://loaded.example/', icon: '/cache/icon.png' },
+		]
+	}
+	bar := elements(state)[0]
+	assert bar.children[0].text == '○ TechCrunch'
+	assert bar.children[0].image_path == ''
+	assert bar.children[1].text == '○ BlankPath'
+	assert bar.children[1].image_path == ''
+	assert bar.children[2].text == 'Loaded'
+	assert bar.children[2].image_path == '/cache/icon.png'
+}
