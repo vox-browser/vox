@@ -251,8 +251,8 @@ not reproduce the reported 7 GB or establish a live-site reduction.
 
 Sokol calls the Windows frame function at every display refresh. With Direct3D
 11, Vox still services timers, scripts and resources there, but replays the
-page only after a frame request, input, a document paint, a scroll or size
-change, or while a CSS animation runs. Other frames keep the displayed image:
+page only after input, a browser chrome request, a changed document (including
+an animation step), or a scroll or size change. Other frames keep the displayed image:
 `Present` runs with `DXGI_PRESENT_TEST`, and the loop waits for input for up to
 8 ms instead of a vertical blank. A repaint at least every 500 ms bounds stale
 portable chrome. The tab loading icon steps every 80 ms because each step

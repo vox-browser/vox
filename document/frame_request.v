@@ -26,6 +26,12 @@ fn (app &BrowserApp) request_document_frame() {
 	// wake from its repaint request queued a second, input-free frame after it.
 	in_frame := app.frame_preparation_depth > 0
 		|| (app.replaying_deferred_page_input && !disable_replayed_input_frame_stamp)
+	$if windows {
+		// Running animations ask for every display tick. Their changed pixels
+		// advance the document's paint revision, which the frame compares.
+		request_browser_frame_during_preparation()
+		return
+	}
 	if in_frame && app.ctx != unsafe { nil } && app.ctx.native_rendering {
 		request_browser_frame_during_preparation()
 	} else {

@@ -1,6 +1,5 @@
 module main
 
-import css
 import gg
 import os
 import time
@@ -12,16 +11,23 @@ const idle_frame_diagnostics = os.getenv('VOX_IDLE_FRAME_DIAGNOSTICS') == '1'
 // portable control that changed without asking for a frame can look stale.
 const idle_frame_refresh_ns = i64(500 * time.millisecond)
 
-// Everything that decides the next portable frame's pixels. Document changes
-// advance the paint generation; chrome, media and timers request a frame.
+// Everything that decides the next portable frame's pixels, like the macOS
+// stationary raster's key. Document changes, including animation steps, advance
+// its paint revision; input and browser chrome request a repaint.
 struct IdleFrameKey {
 	page             u64
-	requests         int
+	repaint_requests int
+	// Live canvases, videos and frames can change without a new display list.
+	live_wakes       int
+	document         u64
+	revision         u64
 	paint_generation u64
 	width            int
 	height           int
 	scroll_y         f64
 	page_zoom        f64
+	page_top         f64
+	scrollbars       f64
 }
 
 struct IdleFrameState {
@@ -36,8 +42,8 @@ mut:
 
 // Report whether the displayed frame is still current. Otherwise record the
 // frame that is about to be drawn: requests made while drawing it stay pending.
-fn (mut state IdleFrameState) unchanged(key IdleFrameKey, animating bool, now i64) bool {
-	if state.painted && !animating && state.key == key
+fn (mut state IdleFrameState) unchanged(key IdleFrameKey, now i64) bool {
+	if state.painted && state.key == key
 		&& now - state.painted_at < idle_frame_refresh_ns {
 		state.skipped++
 		return true
@@ -50,7 +56,9 @@ fn (mut state IdleFrameState) unchanged(key IdleFrameKey, animating bool, now i6
 }
 
 $if windows {
-	fn C.native_browser_frame_requests() i32
+	fn C.native_browser_wakes() i32
+	fn C.native_request_browser_repaint()
+	fn C.native_browser_repaint_requests() i32
 
 	const portable_idle_frames = &IdleFrameState{}
 
@@ -64,19 +72,23 @@ $if windows {
 		}
 		mut state := unsafe { portable_idle_frames }
 		now := time.sys_mono_now()
-		animating := app.document != unsafe { nil }
-			&& css.document_has_clock_driven_css_animations(app.document)
+		live := app.document != unsafe { nil } && !stationary_document_raster_eligible(app.paint_commands)
 		unchanged := state.unchanged(IdleFrameKey{
 			page:             u64(voidptr(app))
-			requests:         int(C.native_browser_frame_requests())
+			repaint_requests: int(C.native_browser_repaint_requests())
+			live_wakes:       if live { int(C.native_browser_wakes()) } else { 0 }
+			document:         if app.document != unsafe { nil } { u64(app.document.unique_id().value()) } else { 0 }
+			revision:         app.stationary_document_revision()
 			paint_generation: app.paint_generation
 			width:            window.width
 			height:           window.height
 			scroll_y:         app.scroll_y
 			page_zoom:        app.page_zoom
-		}, animating, now)
+			page_top:         f64(app.page_top())
+			scrollbars:       f64(app.overlay_scrollbars.paint_opacity)
+		}, now)
 		if idle_frame_diagnostics && now - state.reported_at >= i64(time.second) {
-			eprintln('VOX_IDLE_FRAME drawn=${state.drawn} skipped=${state.skipped} animating=${animating} loading=${app.browser_document_loading()} requests=${C.native_browser_frame_requests()} generation=${app.paint_generation}')
+			eprintln('VOX_IDLE_FRAME drawn=${state.drawn} skipped=${state.skipped} live=${live} loading=${app.browser_document_loading()} repaints=${C.native_browser_repaint_requests()} wakes=${C.native_browser_wakes()} revision=${app.stationary_document_revision()} generation=${app.paint_generation}')
 			state.reported_at = now
 		}
 		return unchanged

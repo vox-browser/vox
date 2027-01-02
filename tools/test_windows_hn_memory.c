@@ -36,6 +36,11 @@ int wmain(int argc, wchar_t **argv) {
     return 2;
   STARTUPINFOW startup = {0};
   startup.cb = sizeof startup;
+  /* A GUI program receives no console streams unless they are passed on. */
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
   PROCESS_INFORMATION child = {0};
   if (!CreateProcessW(argv[1], command, NULL, NULL, TRUE, CREATE_NO_WINDOW,
                       NULL, NULL, &startup, &child)) return 2;

@@ -351,6 +351,7 @@ fn C.native_end_clip()
 fn request_browser_frame() {
 	mut event_loop := html.main_thread_event_loop()
 	event_loop.request_rendering_update()
+	$if windows { C.native_request_browser_repaint() }
 	C.native_wake_browser()
 }
 

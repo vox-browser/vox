@@ -85,7 +85,7 @@ fn dispatch_native_browser_event(event_pointer &sapp.Event, user_data voidptr) {
 	stage := processmetrics.begin_instruction_stage('native_input_delivery')
 	defer { stage.finish() }
 	// Portable chrome can change hover, focus or editing state on any input.
-	$if windows { C.native_wake_browser() }
+	$if windows { C.native_request_browser_repaint() }
 	// Sokol's C integer fields are 32-bit; GG's V integers can be 64-bit.
 	// Copy fields instead of aliasing incompatible event layouts.
 	event := gg.Event{
