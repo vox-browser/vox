@@ -226,6 +226,35 @@ jobs:
           Get-Content "$logs/smoke.out", "$logs/smoke.err" -ErrorAction SilentlyContinue
           if ($status -ne 0) { throw "Vox --headless-smoke exited $status" }
 
+      # Opens a visible window on the live animated page that grew without
+      # bound in 0.1.8. Releases do not depend on a remote site.
+      - name: Check a windowed page's memory and idle frames
+        if: ${{ inputs.source_ref }}
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          logs="$temp/vox-release-logs"
+          gcc -municode -std=gnu11 -O2 -Wall -Wextra -Werror \
+            tooling/tools/test_windows_hn_memory.c -o "$temp/page-memory.exe" -luser32 -lgdi32 -lpsapi
+          vox=$(cygpath -w "$(find "$temp/vox-smoke" -name Vox.exe)")
+          export APPDATA="$(cygpath -w "$temp/vox-smoke/appdata")"
+          failed=0
+          for mode in idle-skip every-frame; do
+            if [[ $mode == every-frame ]]; then export VOX_DISABLE_IDLE_FRAME_SKIP=1; fi
+            status=0
+            VOX_IDLE_FRAME_DIAGNOSTICS=1 "$temp/guard.exe" 900000 6144 \
+              "$(cygpath -w "$logs/page-$mode.out")" "$(cygpath -w "$logs/page-$mode.err")" \
+              "$(cygpath -w "$temp/page-memory.exe")" "$vox" "$(cygpath -w "$temp/profile-$mode")" \
+              https://vlang.io/ 'V — The V Programming Language' || status=$?
+            echo "$mode exit $status"
+            cat "$logs/page-$mode.out"
+            tail -n 40 "$logs/page-$mode.err"
+            # The comparison mode is informational.
+            if [[ $mode == idle-skip ]]; then failed=$status; fi
+          done
+          [[ $failed -eq 0 ]]
+
       - name: Preserve the package and build logs
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
