@@ -1,0 +1,92 @@
+name: Windows page profile
+
+# Opens a page in a Windows package built by windows-release-package.yml and
+# reports memory, CPU time, frame skipping and sampled stacks. Nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run of the Windows release package workflow that built the ZIP
+        required: true
+      url:
+        description: Page to open
+        default: https://vlang.io/
+      title:
+        description: Exact document title
+        default: V — The V Programming Language
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  profile:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/*windows*
+            /browsertabs/process_windows.h
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb unzip
+      - name: Download the package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/package"
+      - name: Measure and sample the page
+        shell: msys2 {0}
+        env:
+          PAGE_URL: ${{ inputs.url }}
+          PAGE_TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          logs="$temp/profile-logs"
+          mkdir -p "$logs" "$temp/app" "$temp/appdata/vox"
+          touch "$temp/appdata/vox/no-update-check"
+          export APPDATA="$(cygpath -w "$temp/appdata")"
+          unzip -q "$(find "$temp/package" -name 'Vox-*-windows-x64.zip')" -d "$temp/app"
+          vox=$(find "$temp/app" -name Vox.exe)
+          gcc -municode -std=gnu11 -O2 tools/windows_runtime_guard.c -o "$temp/guard.exe"
+          gcc -municode -std=gnu11 -O2 tools/test_windows_hn_memory.c \
+            -o "$temp/page-memory.exe" -luser32 -lgdi32 -lpsapi
+          export VOX_IDLE_FRAME_DIAGNOSTICS=1
+          "$temp/guard.exe" 900000 6144 "$(cygpath -w "$logs/page.out")" \
+            "$(cygpath -w "$logs/page.err")" "$(cygpath -w "$temp/page-memory.exe")" \
+            "$(cygpath -w "$vox")" "$(cygpath -w "$temp/profile")" "$PAGE_URL" "$PAGE_TITLE" &
+          guard=$!
+          for attempt in $(seq 600); do
+            grep -q seconds=10 "$logs/page.out" 2>/dev/null && break
+            sleep 1
+          done
+          pid=$(sed -n 's/^pid=\([0-9]*\).*/\1/p' "$logs/page.out" | head -1)
+          cat > "$temp/threads.ps1" <<'PS'
+          param([int]$Id)
+          $a = @{}; (Get-Process -Id $Id).Threads | ForEach-Object { $a[$_.Id] = $_.TotalProcessorTime.TotalMilliseconds }
+          Start-Sleep 5
+          (Get-Process -Id $Id).Threads | ForEach-Object {
+            [pscustomobject]@{ Thread = $_.Id; CpuMs = $_.TotalProcessorTime.TotalMilliseconds - $a[$_.Id] } } |
+            Sort-Object CpuMs -Descending | Select-Object -First 12 | Format-Table | Out-String
+          PS
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$temp/threads.ps1")" -Id "$pid" || true
+          for sample in $(seq 12); do
+            timeout 60 gdb -q -batch -p "$pid" -ex 'set print frame-arguments none' \
+              -ex 'thread apply all bt 25' > "$logs/stacks-$sample.txt" 2>&1 || true
+          done
+          wait "$guard" || echo "page check exited $?"
+          cat "$logs/page.out"
+          tail -n 60 "$logs/page.err"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: windows-page-profile
+          path: ${{ runner.temp }}/profile-logs/
+          retention-days: 14
