@@ -243,13 +243,14 @@ jobs:
           for mode in idle-skip every-frame; do
             if [[ $mode == every-frame ]]; then export VOX_DISABLE_IDLE_FRAME_SKIP=1; fi
             status=0
-            VOX_IDLE_FRAME_DIAGNOSTICS=1 "$temp/guard.exe" 900000 6144 \
+            VOX_IDLE_FRAME_DIAGNOSTICS="$(cygpath -w "$logs/idle-$mode.txt")" "$temp/guard.exe" 900000 6144 \
               "$(cygpath -w "$logs/page-$mode.out")" "$(cygpath -w "$logs/page-$mode.err")" \
               "$(cygpath -w "$temp/page-memory.exe")" "$vox" "$(cygpath -w "$temp/profile-$mode")" \
               https://vlang.io/ 'V — The V Programming Language' || status=$?
             echo "$mode exit $status"
             cat "$logs/page-$mode.out"
             tail -n 40 "$logs/page-$mode.err"
+            tail -n 40 "$logs/idle-$mode.txt" || echo "no idle frame report"
             # The comparison mode is informational.
             if [[ $mode == idle-skip ]]; then failed=$status; fi
           done

@@ -54,7 +54,7 @@ jobs:
           gcc -municode -std=gnu11 -O2 tools/windows_runtime_guard.c -o "$temp/guard.exe"
           gcc -municode -std=gnu11 -O2 tools/test_windows_hn_memory.c \
             -o "$temp/page-memory.exe" -luser32 -lgdi32 -lpsapi
-          export VOX_IDLE_FRAME_DIAGNOSTICS=1
+          export VOX_IDLE_FRAME_DIAGNOSTICS="$(cygpath -w "$logs/idle-frames.txt")"
           "$temp/guard.exe" 900000 6144 "$(cygpath -w "$logs/page.out")" \
             "$(cygpath -w "$logs/page.err")" "$(cygpath -w "$temp/page-memory.exe")" \
             "$(cygpath -w "$vox")" "$(cygpath -w "$temp/profile")" "$PAGE_URL" "$PAGE_TITLE" &
@@ -80,6 +80,7 @@ jobs:
           wait "$guard" || echo "page check exited $?"
           cat "$logs/page.out"
           tail -n 60 "$logs/page.err"
+          tail -n 60 "$logs/idle-frames.txt" || echo "no idle frame report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ always() }}
         with:
