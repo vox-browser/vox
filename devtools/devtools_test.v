@@ -525,3 +525,294 @@ fn test_search_finds_markup_text_and_selector_matches() {
 	assert !tools.search_open && tools.search_status() == ''
 	assert find_element(tools.elements(ui.rect(0, 500, 1000, 300)), 'devtools-breadcrumbs') != none
 }
+
+fn find_in_elements(elements []ui.Element, id string) ?ui.Element {
+	for element in elements {
+		if found := find_element(element, id) {
+			return found
+		}
+	}
+	return none
+}
+
+fn test_styles_empty_inline_rule_fits_property_placeholder() {
+	s := sample()
+	mut tools := opened(s)
+	id := node_id(s.body)
+	tools.select(id)
+	tools.styles = StyleSnapshot{
+		node:  id
+		rules: [
+			StyleRule{
+				selector:     'element.style'
+				origin:       .inline
+				declarations: []StyleDeclaration{}
+			},
+		]
+	}
+	pane := tools.elements(ui.rect(0, 500, 1000, 400))
+	name_input := find_element(pane, new_style_name_id(id)) or { panic('missing new style name') }
+	value_input := find_element(pane, new_style_value_id(id)) or { panic('missing new style value') }
+	add_button := find_element(pane, 'devtools-style-add') or { panic('missing add button') }
+	placeholder_w := ui.measure_text_width('property', name_input.text_style)
+	// Account for ui.text_input's inner viewport (frame.width - padding_left - 8).
+	name_inner_w := name_input.frame.width - name_input.padding_left - 8.0
+	value_placeholder_w := ui.measure_text_width('value', value_input.text_style)
+	value_inner_w := value_input.frame.width - value_input.padding_left - 8.0
+	assert name_inner_w >= placeholder_w
+	assert value_inner_w >= value_placeholder_w
+	assert name_input.frame.x + name_input.frame.width < value_input.frame.x
+	assert value_input.frame.width >= style_min_value_width
+	assert value_input.frame.x + value_input.frame.width <= add_button.frame.x
+}
+
+fn test_styles_pane_fits_common_and_long_property_names() {
+	s := sample()
+	mut tools := opened(s)
+	id := node_id(s.main)
+	tools.select(id)
+	tools.styles = StyleSnapshot{
+		node:  id
+		rules: [
+			StyleRule{
+				selector:     'element.style'
+				origin:       .inline
+				declarations: parse_declarations('margin: 8px; font-family: sans-serif; background-color: #fff')
+			},
+			StyleRule{
+				selector:     '.panel'
+				source:       'theme.css'
+				origin:       .author
+				declarations: parse_declarations('border-bottom-color: #ccc; grid-template-columns: 1fr 2fr')
+			},
+			StyleRule{
+				selector:     'main'
+				source:       'user agent stylesheet'
+				origin:       .user_agent
+				declarations: parse_declarations('background-color: transparent; grid-template-columns: none')
+			},
+		]
+	}
+	pane := tools.elements(ui.rect(0, 500, 1000, 400))
+	for index, expected in ['margin', 'font-family', 'background-color'] {
+		label := find_element(pane, 'devtools-style-name-0-${index}') or {
+			panic('missing label ${index}')
+		}
+		assert label.text == '${expected}:'
+		assert label.tooltip == expected
+		assert label.frame.width >= ui.measure_text_width(label.text, label.text_style)
+		value_input := find_element(pane, style_value_id(id, 0, index)) or {
+			panic('missing value ${index}')
+		}
+		remove_button := find_element(pane, 'devtools-style-remove-0-${index}') or {
+			panic('missing remove ${index}')
+		}
+		assert label.frame.x + label.frame.width < value_input.frame.x
+		assert value_input.frame.width >= style_min_value_width
+		assert value_input.frame.x + value_input.frame.width <= remove_button.frame.x
+	}
+	for index, expected in ['border-bottom-color', 'grid-template-columns'] {
+		label := find_element(pane, 'devtools-style-name-1-${index}') or {
+			panic('missing author label ${expected}')
+		}
+		assert label.text == '${expected}:'
+		assert label.frame.width >= ui.measure_text_width(label.text, label.text_style)
+		value_input := find_element(pane, style_value_id(id, 1, index)) or {
+			panic('missing author value ${expected}')
+		}
+		remove_button := find_element(pane, 'devtools-style-remove-1-${index}') or {
+			panic('missing author remove ${expected}')
+		}
+		assert label.frame.x + label.frame.width < value_input.frame.x
+		assert value_input.frame.width >= style_min_value_width
+		assert value_input.frame.x + value_input.frame.width <= remove_button.frame.x
+	}
+	// Read-only user-agent rules fit long property names and give values the full right edge.
+	sidebar_content_width := layout(1000, 400).sidebar_width - 1.0
+	for index, expected in ['background-color', 'grid-template-columns'] {
+		ua_label := find_element(pane, 'devtools-style-name-2-${index}') or {
+			panic('missing ua label ${expected}')
+		}
+		ua_value := find_element(pane, 'devtools-style-value-2-${index}') or {
+			panic('missing ua value ${expected}')
+		}
+		assert ua_label.frame.width >= ui.measure_text_width(ua_label.text, ua_label.text_style)
+		assert ua_label.frame.x + ua_label.frame.width < ua_value.frame.x
+		assert ua_value.frame.width == sidebar_content_width - ua_value.frame.x - 12.0
+		assert ua_value.frame.width >= style_min_value_width
+	}
+}
+
+fn test_computed_tab_fits_property_names_and_handles_narrow_widths() {
+	s := sample()
+	mut tools := opened(s)
+	id := node_id(s.main)
+	tools.select(id)
+	tools.sidebar = .computed
+	tools.styles = StyleSnapshot{
+		node:     id
+		computed: [
+			ComputedProperty{'font-family', 'sans-serif'},
+			ComputedProperty{'background-color', 'rgb(255, 255, 255)'},
+			ComputedProperty{'grid-template-columns', '100px 200px'},
+		]
+	}
+	pane := tools.elements(ui.rect(0, 500, 1000, 400))
+	for index, expected in ['font-family', 'background-color', 'grid-template-columns'] {
+		name_label := find_element(pane, 'devtools-computed-name-${index}') or {
+			panic('missing computed name ${expected}')
+		}
+		value_label := find_element(pane, 'devtools-computed-value-${index}') or {
+			panic('missing computed value ${expected}')
+		}
+		assert name_label.text == expected
+		assert name_label.frame.width >= ui.measure_text_width(name_label.text, name_label.text_style)
+		assert name_label.frame.x + name_label.frame.width < value_label.frame.x
+		assert value_label.frame.width >= style_min_value_width
+	}
+	// Narrow and degenerate widths keep non-negative, non-overlapping frames.
+	narrow_children := tools.computed_content(199)
+	narrow_name := find_in_elements(narrow_children, 'devtools-computed-name-2') or {
+		panic('missing narrow computed name')
+	}
+	narrow_value := find_in_elements(narrow_children, 'devtools-computed-value-2') or {
+		panic('missing narrow computed value')
+	}
+	assert narrow_name.frame.x + narrow_name.frame.width < narrow_value.frame.x
+	assert narrow_value.frame.width >= style_min_value_width
+
+	tiny_children := tools.computed_content(20)
+	tiny_filter := find_in_elements(tiny_children, computed_filter_id) or {
+		panic('missing tiny computed filter')
+	}
+	tiny_name := find_in_elements(tiny_children, 'devtools-computed-name-0') or {
+		panic('missing tiny computed name')
+	}
+	tiny_value := find_in_elements(tiny_children, 'devtools-computed-value-0') or {
+		panic('missing tiny computed value')
+	}
+	assert tiny_filter.frame.width >= 0
+	assert tiny_name.frame.width >= 0 && tiny_value.frame.width >= 0
+	assert tiny_name.frame.x + tiny_name.frame.width <= tiny_value.frame.x
+}
+
+fn test_styles_pane_handles_narrow_wide_and_extreme_sidebar_widths() {
+	s := sample()
+	mut tools := opened(s)
+	id := node_id(s.main)
+	tools.select(id)
+	tools.styles = StyleSnapshot{
+		node:  id
+		rules: [
+			StyleRule{
+				selector:     'element.style'
+				origin:       .inline
+				declarations: []StyleDeclaration{}
+			},
+			StyleRule{
+				selector:     '.long'
+				origin:       .author
+				declarations: parse_declarations('border-bottom-left-radius: 4px; --very-long-custom-design-token-property-name: blue')
+			},
+		]
+	}
+	// Narrow window (500px -> 200px sidebar -> 199px content width):
+	// placeholder still fits and ultra-long names do not crush the value field.
+	narrow_pane := tools.elements(ui.rect(0, 500, 500, 300))
+	narrow_new_name := find_element(narrow_pane, new_style_name_id(id)) or {
+		panic('missing narrow new name')
+	}
+	narrow_new_value := find_element(narrow_pane, new_style_value_id(id)) or {
+		panic('missing narrow new value')
+	}
+	narrow_add := find_element(narrow_pane, 'devtools-style-add') or { panic('missing narrow add') }
+	assert narrow_new_name.frame.width - narrow_new_name.padding_left - 8.0 >= ui.measure_text_width('property',
+		narrow_new_name.text_style)
+	assert narrow_new_value.frame.width >= style_min_value_width
+	assert narrow_new_value.frame.x + narrow_new_value.frame.width <= narrow_add.frame.x
+
+	narrow_long_value := find_element(narrow_pane, style_value_id(id, 1, 1)) or {
+		panic('missing narrow long value')
+	}
+	narrow_long_remove := find_element(narrow_pane, 'devtools-style-remove-1-1') or {
+		panic('missing narrow long remove')
+	}
+	assert narrow_long_value.frame.width >= style_min_value_width
+	assert narrow_long_value.frame.x + narrow_long_value.frame.width <= narrow_long_remove.frame.x
+
+	// Wide sidebar gives long standard properties room without truncation.
+	wide_children := tools.styles_content(id, 480)
+	wide_radius := find_in_elements(wide_children, 'devtools-style-name-1-0') or {
+		panic('missing wide radius')
+	}
+	wide_radius_value := find_in_elements(wide_children, style_value_id(id, 1, 0)) or {
+		panic('missing wide radius value')
+	}
+	assert wide_radius.frame.width >= ui.measure_text_width(wide_radius.text, wide_radius.text_style)
+	assert wide_radius_value.frame.width > 100
+
+	// Degenerate very narrow width produces non-negative, non-overlapping frames.
+	tiny_children := tools.styles_content(id, 80)
+	tiny_name := find_in_elements(tiny_children, new_style_name_id(id)) or {
+		panic('missing tiny new name')
+	}
+	tiny_value := find_in_elements(tiny_children, new_style_value_id(id)) or {
+		panic('missing tiny new value')
+	}
+	tiny_add := find_in_elements(tiny_children, 'devtools-style-add') or { panic('missing tiny add') }
+	assert tiny_name.frame.width >= 0 && tiny_value.frame.width >= 0
+	assert tiny_value.frame.x + tiny_value.frame.width <= tiny_add.frame.x
+}
+
+fn test_dom_tree_segments_fit_without_truncation_or_overlap() {
+	s := sample()
+	sample_attribute(s.body, 'data-user', 'alice')
+	sample_attribute(s.body, 'class', 'active')
+	sample_attribute(s.main, 'data-payload', 'abcdefghijklmnopqrstuvwxyz0123456789-abcdefghijklmnopqrstuvwxyz0123456789')
+	mut tools := opened(s)
+	l := layout(1000, 300)
+	pane := tools.elements(ui.rect(0, 500, 1000, 300))
+	body_key := 'devtools-row-${node_id(s.body)}'
+	body_row := find_element(pane, body_key) or { panic('missing body row') }
+	mut segments := []ui.Element{}
+	for child in body_row.children {
+		if child.id.starts_with('${body_key}-') && child.id != '${body_key}-toggle' {
+			segments << child
+		}
+	}
+	assert segments.len >= 4
+	assert segments[0].text == '<body'
+	assert segments[1].text == ' data-user'
+	inset := mono_label_inset(mono_style(color_text))
+	mut expected_x := segments[0].frame.x
+	for seg in segments {
+		measured := ui.measure_text_width(seg.text, seg.text_style)
+		// Every segment label must be wide enough to avoid ellipsis truncation.
+		assert seg.frame.width >= measured
+		// Segments must start flush at the previous segment's glyph advance without overlap.
+		assert seg.frame.x >= expected_x - 0.001 && seg.frame.x <= expected_x + 0.001
+		assert seg.frame.x + seg.frame.width <= body_row.frame.width
+		expected_x += measured - inset
+	}
+	// Long rows expand tree content_width beyond l.tree_width so the final segment is not clipped.
+	main_key := 'devtools-row-${node_id(s.main)}'
+	main_row := find_element(pane, main_key) or { panic('missing main row') }
+	assert main_row.frame.width > l.tree_width
+	mut main_segments := []ui.Element{}
+	for child in main_row.children {
+		if child.id.starts_with('${main_key}-') && child.id != '${main_key}-toggle' {
+			main_segments << child
+		}
+	}
+	assert main_segments.len > 0
+	last_main_seg := main_segments.last()
+	assert last_main_seg.frame.x + last_main_seg.frame.width <= main_row.frame.width
+	// Verify segment_layout subtracts backend cell inset from advance while keeping full label width.
+	adv_no_inset, w_no_inset := segment_layout('<body', mono_style(color_tag), 0.0)
+	adv_inset, w_inset := segment_layout('<body', mono_style(color_tag), 4.0)
+	assert w_no_inset == w_inset
+	assert adv_no_inset - adv_inset == 4.0
+	assert w_no_inset >= ui.measure_text_width('<body', mono_style(color_tag))
+	empty_adv, empty_w := segment_layout('', mono_style(color_tag), 4.0)
+	assert empty_adv == 0 && empty_w == 0
+}

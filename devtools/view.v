@@ -8,9 +8,18 @@ pub const toolbar_height = 28.0
 pub const breadcrumb_height = 22.0
 pub const resize_handle_height = 4.0
 pub const font_size = 11.0
-// Monospaced faces share Menlo's 0.602em advance, so colored segments can be
-// placed by column without a text measurement service.
+// Default monospace character advance estimate at `font_size` (11pt Menlo).
+// Layout helpers prefer `ui.measure_text_width` for active-backend metrics.
 pub const char_width = font_size * 0.6021
+const mono_font_family = 'monospace'
+const style_input_padding_left = 4.0
+// Horizontal space reserved inside a single-line text_input for left/right
+// padding and borders so placeholders and short values do not clip.
+const style_input_horizontal_inset = style_input_padding_left + 10.0
+// Gap plus rounding slack between a style property label and its value.
+const style_name_gap = 6.0
+const style_min_value_width = 48.0
+const style_max_name_ratio = 0.65
 pub const editor_id = 'devtools-editor'
 pub const tree_id = 'devtools-tree'
 pub const computed_filter_id = 'devtools-computed-filter'
@@ -109,8 +118,53 @@ fn mono_style(color u32) ui.TextStyle {
 	return ui.TextStyle{
 		size:        font_size
 		color:       color
-		font_family: 'Menlo'
+		font_family: mono_font_family
 	}
+}
+
+// mono_label_inset returns the horizontal inset a backend's label cell adds
+// around its glyphs (such as AppKit's NSTextFieldCell padding), or 0 when
+// ui.measure_text_width reports raw glyph advance.
+fn mono_label_inset(style ui.TextStyle) f64 {
+	w1 := ui.measure_text_width('MMMMMMMMMM', style)
+	w2 := ui.measure_text_width('MMMMMMMMMMMMMMMMMMMM', style)
+	inset := 2.0 * w1 - w2
+	return if inset >= 1.5 { inset } else { 0.0 }
+}
+
+// mono_char_width returns the advance of a single monospace cell in the active
+// UI backend (falling back to ui's estimate when no window is running).
+fn mono_char_width() f64 {
+	style := mono_style(color_text)
+	w1 := ui.measure_text_width('MMMMMMMMMM', style)
+	w2 := ui.measure_text_width('MMMMMMMMMMMMMMMMMMMM', style)
+	advance := (w2 - w1) / 10.0
+	return if advance > 0 { advance } else { char_width }
+}
+
+// segment_layout returns (advance, label_width) for a colored DOM row segment.
+// `advance` places the next segment flush against this one's glyphs; `label_width`
+// gives the label box enough room so the backend never truncates it with an ellipsis.
+fn segment_layout(text string, style ui.TextStyle, label_inset f64) (f64, f64) {
+	if text.len == 0 {
+		return 0.0, 0.0
+	}
+	measured := ui.measure_text_width(text, style)
+	advance := math.max(0.0, measured - label_inset)
+	label_width := math.ceil(measured) + 2.0
+	return advance, label_width
+}
+
+fn row_segments_width(row Row) f64 {
+	inset := mono_label_inset(mono_style(color_text))
+	mut x := 0.0
+	mut right := 0.0
+	for segment in row.segments {
+		advance, label_width := segment_layout(segment.text, mono_style(segment.color), inset)
+		right = math.max(right, x + label_width)
+		x += advance
+	}
+	return right
 }
 
 fn flat_button(id string, title string, frame ui.Rect, action_id string) ui.Element {
@@ -254,7 +308,7 @@ fn (tools &DevTools) panel_tab(panel Panel, title string, x f64, width f64) ui.E
 }
 
 pub fn console_columns(width f64) int {
-	return math.max(20, int((width - 40) / char_width))
+	return math.max(20, int((width - 40) / mono_char_width()))
 }
 
 pub fn console_row_height(entry ConsoleEntry, columns int) f64 {
@@ -303,7 +357,7 @@ fn (tools &DevTools) console_panel(l PaneLayout) []ui.Element {
 					height - 6), ui.TextStyle{
 					size:        font_size
 					color:       text_color
-					font_family: 'Menlo'
+					font_family: mono_font_family
 					lines:       console_line_count(entry.text, columns)
 					valign:      .top
 				})
@@ -349,7 +403,7 @@ fn (tools &DevTools) tree(l PaneLayout) ui.Element {
 	mut content_width := l.tree_width
 	for row in tools.rows {
 		if row.kind != .editor {
-			content_width = math.max(content_width, row_text_x(row) + f64(row.columns()) * char_width + 24)
+			content_width = math.max(content_width, row_text_x(row) + row_segments_width(row) + 24)
 		}
 	}
 	mut children := []ui.Element{cap: tools.rows.len}
@@ -405,13 +459,15 @@ fn (tools &DevTools) row_element(row Row, top f64, width f64) ui.Element {
 	if row.expandable {
 		children << expander(row, x)
 	}
-	mut column := 0
+	label_inset := mono_label_inset(mono_style(color_text))
+	mut seg_x := row_text_x(row)
 	mut text := ''
 	for index, segment in row.segments {
-		count := segment.text.runes().len
-		children << ui.label('${row.key()}-${index}', segment.text, ui.rect(row_text_x(row) +
-			f64(column) * char_width, 0, f64(count + 1) * char_width, row_height), mono_style(segment.color))
-		column += count
+		style := mono_style(segment.color)
+		advance, label_width := segment_layout(segment.text, style, label_inset)
+		children << ui.label('${row.key()}-${index}', segment.text, ui.rect(seg_x, 0, label_width,
+			row_height), style)
+		seg_x += advance
 		text += segment.text
 	}
 	return ui.Element{
@@ -543,7 +599,8 @@ fn (tools &DevTools) search_bar(l PaneLayout) ui.Element {
 
 fn (tools &DevTools) breadcrumb_bar(l PaneLayout) ui.Element {
 	crumbs := tools.breadcrumbs()
-	widths := crumbs.map(f64(node_label(it).runes().len) * char_width + 14)
+	crumb_style := mono_style(color_tag)
+	widths := crumbs.map(math.ceil(ui.measure_text_width(node_label(it), crumb_style)) + 14)
 	mut first := 0
 	mut total := 0.0
 	for width in widths {
@@ -749,9 +806,29 @@ fn style_text(color u32, struck bool) ui.TextStyle {
 	return ui.TextStyle{
 		size:          font_size
 		color:         if struck { color_overridden } else { color }
-		font_family:   'Menlo'
+		font_family:   mono_font_family
 		strikethrough: struck
 	}
+}
+
+fn style_name_column_width(rule StyleRule, width f64) f64 {
+	name_style := mono_style(color_property)
+	mut desired := math.ceil(ui.measure_text_width('color:', name_style)) + style_name_gap
+	if rule.origin == .inline {
+		placeholder_width := math.ceil(ui.measure_text_width('property', name_style)) +
+			style_input_horizontal_inset + 4.0
+		desired = math.max(desired, placeholder_width)
+	}
+	for declaration in rule.declarations {
+		label_width := math.ceil(ui.measure_text_width(declaration.name + ':', style_text(color_property,
+			declaration.overridden))) + style_name_gap
+		desired = math.max(desired, label_width)
+	}
+	right_margin := if rule.editable() { 36.0 } else { 12.0 }
+	available := math.max(0.0, width - 24.0 - right_margin)
+	max_name := math.max(0.0, math.min(width * style_max_name_ratio, math.max(available * 0.45,
+		available - style_min_value_width)))
+	return math.min(desired, max_name)
 }
 
 // styles_content lists the inline style and matched rules, highest
@@ -760,20 +837,26 @@ fn (tools &DevTools) styles_content(id i64, width f64) []ui.Element {
 	snapshot := tools.styles
 	if snapshot.node != id {
 		return [
-			ui.label('devtools-styles-empty', 'No style information.', ui.rect(12, 10, width - 24, 18),
-				ui.TextStyle{ size: 12, color: color_muted }),
+			ui.label('devtools-styles-empty', 'No style information.', ui.rect(12, 10, math.max(0.0,
+				width - 24), 18), ui.TextStyle{ size: 12, color: color_muted }),
 		]
 	}
 	mut children := []ui.Element{}
 	mut y := 8.0
+	source_style := ui.TextStyle{
+		size:  11
+		color: color_muted
+		align: .right
+	}
 	for rule_index, rule in snapshot.rules {
 		source_width := if rule.source == '' {
 			0.0
 		} else {
-			math.min(f64(rule.source.runes().len) * 6.2 + 8, width * 0.45)
+			math.min(math.ceil(ui.measure_text_width(rule.source, source_style)) + 8, math.max(0.0,
+				width - 24) * 0.45)
 		}
 		children << ui.label('devtools-style-selector-${rule_index}', rule.selector + ' {',
-			ui.rect(12, y, width - 24 - source_width, 18), mono_style(if rule.origin == .user_agent {
+			ui.rect(12, y, math.max(0.0, width - 24 - source_width), 18), mono_style(if rule.origin == .user_agent {
 			color_muted
 		} else {
 			color_text
@@ -781,31 +864,32 @@ fn (tools &DevTools) styles_content(id i64, width f64) []ui.Element {
 		if rule.source != '' {
 			children << ui.Element{
 				...ui.label('devtools-style-source-${rule_index}', rule.source, ui.rect(width - 12 - source_width,
-					y, source_width, 18), ui.TextStyle{ size: 11, color: color_muted, align: .right })
+					y, source_width, 18), source_style)
 				tooltip: rule.source
 			}
 		}
 		y += 20
-		mut columns := 6
-		for declaration in rule.declarations {
-			columns = math.max(columns, declaration.name.runes().len + 2)
-		}
-		name_width := math.min(f64(columns) * char_width, width * 0.45)
+		name_width := style_name_column_width(rule, width)
+		name_label_width := math.max(0.0, name_width - 4)
 		value_x := 24 + name_width
-		value_width := math.max(40.0, width - value_x - 36)
+		value_width := math.max(0.0, width - value_x - 36)
 		for declaration_index, declaration in rule.declarations {
-			children << ui.label('devtools-style-name-${rule_index}-${declaration_index}', declaration.name +
-				':', ui.rect(24, y, name_width, 20), style_text(color_property, declaration.overridden))
+			children << ui.Element{
+				...ui.label('devtools-style-name-${rule_index}-${declaration_index}', declaration.name +
+					':', ui.rect(24, y, name_label_width, 20), style_text(color_property, declaration.overridden))
+				tooltip: declaration.name
+			}
 			if rule.editable() {
 				children << ui.Element{
 					...ui.text_input(
-						id:          style_value_id(id, rule_index, declaration_index)
-						submit_id:   action('style-set', id, '${rule_index}:${declaration.name}')
-						text:        declaration.value_text()
-						multiline:   false
-						autocorrect: false
-						frame:       ui.rect(value_x, y, value_width, 20)
-						text_style:  style_text(color_text, declaration.overridden)
+						id:           style_value_id(id, rule_index, declaration_index)
+						submit_id:    action('style-set', id, '${rule_index}:${declaration.name}')
+						text:         declaration.value_text()
+						multiline:    false
+						autocorrect:  false
+						padding_left: style_input_padding_left
+						frame:        ui.rect(value_x, y, value_width, 20)
+						text_style:   style_text(color_text, declaration.overridden)
 					) or { panic(err) }
 					accessibility_label: 'Value of ${declaration.name}'
 				}
@@ -814,33 +898,35 @@ fn (tools &DevTools) styles_content(id i64, width f64) []ui.Element {
 					'Remove ${declaration.name}')
 			} else {
 				children << ui.label('devtools-style-value-${rule_index}-${declaration_index}',
-					declaration.value_text() + ';', ui.rect(value_x, y, width - value_x - 12, 20),
-					style_text(color_text, declaration.overridden))
+					declaration.value_text() + ';', ui.rect(value_x, y, math.max(0.0, width - value_x - 12),
+					20), style_text(color_text, declaration.overridden))
 			}
 			y += 22
 		}
 		if rule.origin == .inline {
 			children << ui.Element{
 				...ui.text_input(
-					id:          new_style_name_id(id)
-					submit_id:   action('style-add', id, '')
-					hint_text:   'property'
-					multiline:   false
-					autocorrect: false
-					frame:       ui.rect(24, y, name_width - 4, 20)
-					text_style:  mono_style(color_property)
+					id:           new_style_name_id(id)
+					submit_id:    action('style-add', id, '')
+					hint_text:    'property'
+					multiline:    false
+					autocorrect:  false
+					padding_left: style_input_padding_left
+					frame:        ui.rect(24, y, math.max(0.0, name_width - 4), 20)
+					text_style:   mono_style(color_property)
 				) or { panic(err) }
 				accessibility_label: 'New style property'
 			}
 			children << ui.Element{
 				...ui.text_input(
-					id:          new_style_value_id(id)
-					submit_id:   action('style-add', id, '')
-					hint_text:   'value'
-					multiline:   false
-					autocorrect: false
-					frame:       ui.rect(value_x, y, value_width, 20)
-					text_style:  mono_style(color_text)
+					id:           new_style_value_id(id)
+					submit_id:    action('style-add', id, '')
+					hint_text:    'value'
+					multiline:    false
+					autocorrect:  false
+					padding_left: style_input_padding_left
+					frame:        ui.rect(value_x, y, value_width, 20)
+					text_style:   mono_style(color_text)
 				) or { panic(err) }
 				accessibility_label: 'New style value'
 			}
@@ -910,6 +996,19 @@ pub fn box_model_diagram(model BoxModel, width f64) ui.Element {
 	return box_layer('margin', model.margin, 0xf9cc9d, ui.rect((width - w) / 2, 10, w, h), border)
 }
 
+fn computed_name_column_width(properties []ComputedProperty, width f64) f64 {
+	name_style := mono_style(color_property)
+	mut desired := math.ceil(ui.measure_text_width('color', name_style)) + style_name_gap
+	for property in properties {
+		label_width := math.ceil(ui.measure_text_width(property.name, name_style)) + style_name_gap
+		desired = math.max(desired, label_width)
+	}
+	available := math.max(0.0, width - 24.0)
+	max_name := math.max(0.0, math.min(width * style_max_name_ratio, math.max(available * 0.45,
+		available - style_min_value_width)))
+	return math.min(desired, max_name)
+}
+
 fn (tools &DevTools) computed_content(width f64) []ui.Element {
 	mut children := []ui.Element{}
 	mut y := 10.0
@@ -925,22 +1024,25 @@ fn (tools &DevTools) computed_content(width f64) []ui.Element {
 			hint_text:   'Filter'
 			multiline:   false
 			autocorrect: false
-			frame:       ui.rect(12, y, width - 24, 22)
+			frame:       ui.rect(12, y, math.max(0.0, width - 24), 22)
 			text_style:  ui.TextStyle{ size: 12 }
 		) or { panic(err) }
 		accessibility_label: 'Filter computed properties'
 	}
 	y += 30
-	name_width := math.floor((width - 24) * 0.45)
-	for index, property in tools.styles.filtered_computed(tools.computed_filter) {
+	properties := tools.styles.filtered_computed(tools.computed_filter)
+	name_width := computed_name_column_width(properties, width)
+	name_label_width := math.max(0.0, name_width - 4)
+	value_width := math.max(0.0, width - 24 - name_width)
+	for index, property in properties {
 		children << ui.Element{
-			...ui.label('devtools-computed-name-${index}', property.name, ui.rect(12, y, name_width,
+			...ui.label('devtools-computed-name-${index}', property.name, ui.rect(12, y, name_label_width,
 				18), mono_style(color_property))
 			tooltip: property.name
 		}
 		children << ui.Element{
 			...ui.label('devtools-computed-value-${index}', property.value, ui.rect(12 + name_width,
-				y, width - 24 - name_width, 18), mono_style(color_text))
+				y, value_width, 18), mono_style(color_text))
 			tooltip: property.value
 		}
 		y += 18
