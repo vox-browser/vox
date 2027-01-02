@@ -278,6 +278,173 @@ fn test_pane_height_keeps_part_of_the_document_visible() {
 fn test_shorten_collapses_whitespace() {
 	assert shorten('  a \n\t b  ', 10) == 'a b'
 	assert shorten('abcdef', 3) == 'abc…'
+	assert collapse_whitespace('  a \n\t\r\f\v b  ') == ' a b '
+	assert collapse_whitespace('first\n\tsecond\v  third') == 'first second third'
+}
+
+fn assert_row_segments_do_not_truncate_or_overlap(pane ui.Element, row Row) {
+	metrics := mono_metrics()
+	row_el := find_element(pane, row.key()) or { panic('missing row ${row.key()}') }
+	mut prev_x := row_text_x(row)
+	mut prev_advance := 0.0
+	mut rightmost := row_text_x(row)
+	for index, segment in row.segments {
+		label_el := find_element(row_el, '${row.key()}-${index}') or {
+			panic('missing segment ${index} of ${row.key()}')
+		}
+		assert label_el.text == segment.text
+		measured := ui.measure_text_width(segment.text, label_el.text_style)
+		assert label_el.frame.width >= measured
+		if index == 0 {
+			assert label_el.frame.x == row_text_x(row)
+		} else {
+			assert label_el.frame.x >= prev_x + prev_advance
+		}
+		edge := label_el.frame.x + label_el.frame.width
+		if edge > rightmost {
+			rightmost = edge
+		}
+		prev_x = label_el.frame.x
+		prev_advance = metrics.segment_advance(segment.text)
+	}
+	assert row_el.frame.width >= rightmost
+}
+
+fn test_elements_tree_does_not_truncate_long_attributes_text_comments_or_doctype() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut doctype := dom.DocumentType.create(document)
+	long_public := '-//W3C//DTD HTML 4.01 Transitional//' + 'EN/'.repeat(50)
+	long_system := 'https://example.invalid/dtd/' + 'segment/'.repeat(25) + 'loose.dtd'
+	doctype.set_name('html')
+	doctype.set_public_id(long_public)
+	doctype.set_system_id(long_system)
+	html := sample_element(document, 'html')
+	body := sample_element(document, 'body')
+	link := sample_element(document, 'a')
+	para := sample_element(document, 'p')
+	short_span := sample_element(document, 'span')
+	long_href := 'https://example.invalid/path/' + 'abcdefghij'.repeat(18) + '/end'
+	long_title := '  part one\n\t\v' + 'word '.repeat(35) + 'tail  '
+	expected_title := 'part one ' + 'word '.repeat(35) + 'tail'
+	long_text := '  intro\n\t' + 'paragraph '.repeat(26) + 'finish  '
+	expected_text := 'intro ' + 'paragraph '.repeat(26) + 'finish'
+	long_comment := ' leading\n\t' + 'comment '.repeat(32) + 'ending '
+	expected_comment := ' leading ' + 'comment '.repeat(32) + 'ending '
+	sample_attribute(link, 'href', long_href)
+	sample_attribute(link, 'data-title', long_title)
+	sample_append(document.as_node(), doctype.as_node())
+	sample_append(document.as_node(), html)
+	sample_append(html, body)
+	sample_append(body, link)
+	sample_append(body, para)
+	sample_append(para, document.create_text_node(long_text).as_node())
+	sample_append(body, short_span)
+	sample_append(short_span, document.create_text_node('short inline text').as_node())
+	comment := document.create_comment(long_comment).as_node()
+	sample_append(body, comment)
+
+	mut tools := &DevTools{
+		open: true
+	}
+	tools.sync(document, 1)
+	tools.rebuild(document)
+
+	// Long single text child still stays expandable (> inline_text_limit),
+	// while short text stays inline on its element's row.
+	para_row_collapsed := tools.rows[tools.row_index(node_id(para))]
+	assert para_row_collapsed.expandable && !para_row_collapsed.expanded
+	assert row_text(para_row_collapsed) == '    <p>…</p>'
+	span_row := tools.rows[tools.row_index(node_id(short_span))]
+	assert !span_row.expandable
+	assert row_text(span_row) == '    <span>short inline text</span>'
+
+	tools.toggle(node_id(para))
+	tools.rebuild(document)
+
+	doctype_row := tools.rows[tools.row_index(node_id(doctype.as_node()))]
+	expected_doctype := '<!DOCTYPE html PUBLIC "${long_public}" "${long_system}">'
+	assert row_text(doctype_row) == expected_doctype
+	assert !row_text(doctype_row).contains('…')
+
+	link_row := tools.rows[tools.row_index(node_id(link))]
+	expected_link := '    <a href="${long_href}" data-title="${expected_title}"></a>'
+	assert row_text(link_row) == expected_link
+	assert !row_text(link_row).contains('…')
+
+	text_node := para.first_child() or { panic('missing text child') }
+	text_row := tools.rows[tools.row_index(node_id(text_node))]
+	assert row_text(text_row) == '      "${expected_text}"'
+	assert !row_text(text_row).contains('…')
+
+	comment_row := tools.rows[tools.row_index(node_id(comment))]
+	assert row_text(comment_row) == '    <!--${expected_comment}-->'
+	assert !row_text(comment_row).contains('…')
+
+	// Tree enables horizontal scrolling and sizes every row & label using
+	// backend text metrics so labels never truncate or overlap.
+	pane := tools.elements(ui.rect(0, 500, 900, 300))
+	l := layout(900, 300)
+	tree := find_element(pane, tree_id) or { panic('tree') }
+	assert tree.scroll_mode == .both
+	expected_width := row_content_width(link_row)
+	assert expected_width > l.tree_width
+	link_el := find_element(pane, link_row.key()) or { panic('link element') }
+	assert link_el.frame.width >= expected_width
+	assert link_el.accessibility_label == '<a href="${long_href}" data-title="${expected_title}"></a>'
+	// Short prefix labels stay sized to their own text rather than spanning the full row.
+	tag_label := find_element(link_el, '${link_row.key()}-0') or { panic('missing tag label') }
+	assert tag_label.frame.width < link_el.frame.width / 2
+	assert_row_segments_do_not_truncate_or_overlap(pane, doctype_row)
+	assert_row_segments_do_not_truncate_or_overlap(pane, link_row)
+	assert_row_segments_do_not_truncate_or_overlap(pane, text_row)
+	assert_row_segments_do_not_truncate_or_overlap(pane, comment_row)
+
+	// Breadcrumb labels remain bounded by node_label's shorten limit.
+	sample_attribute(link, 'id', 'very-long-id-' + 'x'.repeat(80))
+	assert node_label(link).ends_with('…')
+	assert node_label(link).runes().len == 61
+}
+
+fn test_elements_tree_utf8_cjk_symbols_and_combining_marks_do_not_truncate_or_overlap() {
+	document := dom.Document.create(dom.url_about_blank())
+	html := sample_element(document, 'html')
+	body := sample_element(document, 'body')
+	div := sample_element(document, 'div')
+	long_accented := 'e\u0301'.repeat(130)
+	long_cjk_symbols := '漢⚡✅⭐'.repeat(40)
+	long_utf8_text := '日本語の長いテキスト🚀⚡✅e\u0301'.repeat(20)
+	sample_attribute(div, 'data-accent', long_accented)
+	sample_attribute(div, 'data-symbols', long_cjk_symbols)
+	sample_append(document.as_node(), html)
+	sample_append(html, body)
+	sample_append(body, div)
+	sample_append(div, document.create_text_node(long_utf8_text).as_node())
+
+	mut tools := &DevTools{
+		open: true
+	}
+	tools.sync(document, 1)
+	tools.rebuild(document)
+	tools.toggle(node_id(div))
+	tools.rebuild(document)
+
+	div_row := tools.rows[tools.row_index(node_id(div))]
+	expected_div := '    <div data-accent="${long_accented}" data-symbols="${long_cjk_symbols}">'
+	assert row_text(div_row) == expected_div
+	assert !row_text(div_row).contains('…')
+
+	text_node := div.first_child() or { panic('missing utf8 text') }
+	text_row := tools.rows[tools.row_index(node_id(text_node))]
+	assert row_text(text_row) == '      "${long_utf8_text}"'
+	assert !row_text(text_row).contains('…')
+
+	pane := tools.elements(ui.rect(0, 500, 900, 300))
+	div_el := find_element(pane, div_row.key()) or { panic('div element') }
+	text_el := find_element(pane, text_row.key()) or { panic('text element') }
+	assert div_el.frame.width >= row_content_width(div_row)
+	assert text_el.frame.width >= row_content_width(text_row)
+	assert_row_segments_do_not_truncate_or_overlap(pane, div_row)
+	assert_row_segments_do_not_truncate_or_overlap(pane, text_row)
 }
 
 fn find_element(element ui.Element, id string) ?ui.Element {
