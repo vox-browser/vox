@@ -3,6 +3,7 @@ name: Windows x64 release package
 # Version tags (created by deploy.vsh's GitHub release or pushed directly)
 # build the portable Windows ZIP and attach it to the tag's release.
 # Dispatch rebuilds an existing tag; it publishes only when requested.
+# Dispatch with source_ref checks a commit before it is tagged, never publishing.
 on:
   push:
     tags:
@@ -12,7 +13,10 @@ on:
     inputs:
       release_tag:
         description: Existing release tag to build
-        required: true
+        default: ''
+      source_ref:
+        description: Build this branch or commit instead of a tag, without publishing
+        default: ''
       publish:
         description: Attach the ZIP to the tag's GitHub release
         type: boolean
@@ -26,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-release-${{ inputs.release_tag || github.ref_name }}
+  group: windows-release-${{ inputs.source_ref || inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -36,7 +40,8 @@ jobs:
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.source_ref && 'untagged' || inputs.release_tag || github.ref_name }}
+      SOURCE_REF: ${{ inputs.source_ref }}
     steps:
       # Keep LF sources: V misparses some CRLF code, such as a struct literal
       # whose brace starts the next line ("unknown module `atform`").
@@ -56,7 +61,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.source_ref || format('refs/tags/{0}', env.RELEASE_TAG) }}
           path: source
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -80,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(tr -d '[:space:]' < source/packaging/version.txt)
-          if [[ "${RELEASE_TAG#v}" != "$version" ]]; then
+          if [[ -z "$SOURCE_REF" && "${RELEASE_TAG#v}" != "$version" ]]; then
             echo "Tag $RELEASE_TAG does not match packaging/version.txt ($version)" >&2
             exit 1
           fi
@@ -172,10 +177,13 @@ jobs:
           mkdir -p "$temp/7zip"
           cp "/c/Program Files/7-Zip/7z.exe" "/c/Program Files/7-Zip/7z.dll" "$temp/7zip/"
           export SEVENZIP="$(cygpath -m "$temp/7zip/7z.exe")"
-          # V plus GCC's single C unit reached 11.6 GB committed; the 16 GB
-          # runner's pagefile backs the extra headroom.
+          # V stays resident while GCC compiles its single C unit. Together
+          # they exceeded 14 GiB committed for 0.1.9, which failed the build;
+          # the 16 GB runner's pagefile backs the extra headroom.
+          powershell -NoProfile -Command \
+            'Get-CimInstance Win32_OperatingSystem | Format-List TotalVisibleMemorySize,TotalVirtualMemorySize,FreeVirtualMemory' || true
           status=0
-          "$temp/guard.exe" 7200000 14336 "$(cygpath -w "$logs/browser.out")" \
+          "$temp/guard.exe" 7200000 22528 "$(cygpath -w "$logs/browser.out")" \
             "$(cygpath -w "$logs/browser.err")" "$(cygpath -w "$(command -v sh)")" \
             tools/run_v_tool.sh build_windows_browser \
             --javascriptcore-dll "$(cygpath -m "$temp/vox-webkit/webkit/JavaScriptCore.dll")" \
@@ -230,7 +238,7 @@ jobs:
           retention-days: 14
 
       - name: Attach the ZIP to the GitHub release
-        if: ${{ github.event_name == 'push' || inputs.publish }}
+        if: ${{ github.event_name == 'push' || (inputs.publish && !inputs.source_ref) }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
