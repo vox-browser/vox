@@ -164,7 +164,7 @@ class ReleaseFlowTests(unittest.TestCase):
         # The release checkout builds the committed bump; the DMG lands in the canonical Build/.
         self.assertEqual(self.calls[4][1], (self.checkout, '0.1.1', dmg, False))
         self.assertEqual(dmg, self.root / 'Build/deploy' / ('Vox-0.1.1-macos-%s.dmg' % release.platform.machine()))
-        self.assertEqual(self.calls[5][1], (release.REPOSITORY, '0.1.1', dmg, '15.0'))
+        self.assertEqual(self.calls[5][1], (release.REPOSITORY, '0.1.1', dmg, '15.0', 'c0ffee'))
         self.assertEqual(self.calls[6][1], ('0.1.1', release.WEBSITE_HOST))
         self.assertEqual(self.calls[7][1], (release.REPOSITORY, '0.1.1', dmg.name))
 
@@ -511,11 +511,12 @@ class PublishingTests(unittest.TestCase):
                 return self.completed(stdout=json.dumps(dict(assets=[dict(name=dmg.name, digest=digest)])))
 
             with patch.object(release.subprocess, 'run', side_effect=run), redirect_stdout(io.StringIO()):
-                release.publish_release('owner/repo', '0.1.1', dmg, '15.0')
+                release.publish_release('owner/repo', '0.1.1', dmg, '15.0', 'built-commit')
                 self.assertEqual(commands[0][:6], ['gh', 'release', 'create', '0.1.1', str(dmg), '-R'])
+                self.assertEqual(commands[0][commands[0].index('--target') + 1], 'built-commit')
                 self.assertIn('macOS 15.0 or later', commands[0][commands[0].index('--notes') + 1])
                 with self.assertRaisesRegex(RuntimeError, 'does not carry'):
-                    release.publish_release('owner/repo', '0.1.1', dmg, '15.0')
+                    release.publish_release('owner/repo', '0.1.1', dmg, '15.0', 'built-commit')
 
     def test_deb_release_notes_identify_linux_and_verify_uploaded_digest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -525,7 +526,7 @@ class PublishingTests(unittest.TestCase):
             with patch.object(release, 'command') as command, \
                     patch.object(release, 'release_assets', return_value={deb.name: digest}), \
                     redirect_stdout(io.StringIO()):
-                release.publish_release('owner/repo', '0.1.1', deb, None)
+                release.publish_release('owner/repo', '0.1.1', deb, None, 'built-commit')
             arguments = command.call_args.args[0]
             notes = arguments[arguments.index('--notes') + 1]
             self.assertIn('Linux (Debian package)', notes)
@@ -538,7 +539,7 @@ class PublishingTests(unittest.TestCase):
             with patch.object(release, 'command') as command, \
                     patch.object(release, 'release_assets', return_value={artifact.name: 'sha256:' + release.sha256(artifact)}), \
                     redirect_stdout(io.StringIO()):
-                release.publish_release('owner/repo', '0.1.4', artifact, None)
+                release.publish_release('owner/repo', '0.1.4', artifact, None, 'built-commit')
             arguments = command.call_args.args[0]
             self.assertIn('Arch Linux package', arguments[arguments.index('--notes') + 1])
 

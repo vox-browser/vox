@@ -167,7 +167,7 @@ def release_assets(repository, version):
     return {asset['name']: asset.get('digest') for asset in json.loads(output)['assets']}
 
 
-def publish_release(repository, version, artifact, minimum):
+def publish_release(repository, version, artifact, minimum, commit):
     digest = sha256(artifact)
     machine = 'Apple silicon' if platform.machine() == 'arm64' else platform.machine()
     system = ('Linux (Arch Linux package)' if artifact.name.endswith('.pkg.tar.zst')
@@ -176,7 +176,8 @@ def publish_release(repository, version, artifact, minimum):
     notes = ('Vox %s for %s.\n\nSHA-256 of %s: `%s`\n'
              % (version, system, artifact.name, digest))
     print('Creating the %s release on %s with %s' % (version, repository, artifact.name), flush=True)
-    command(['gh', 'release', 'create', version, str(artifact), '-R', repository,
+    # Without a target GitHub tags the newest master commit, not the packaged one.
+    command(['gh', 'release', 'create', version, str(artifact), '-R', repository, '--target', commit,
              '--title', version, '--notes', notes])
     if release_assets(repository, version).get(artifact.name) != 'sha256:' + digest:
         raise RuntimeError('The GitHub release %s does not carry %s with SHA-256 %s'
@@ -433,7 +434,7 @@ def release(root, deploy, output=None, package_only=False, requested=None,
             return artifact
         minimum = (plistlib.loads((checkout / INFO_PLIST).read_bytes())['LSMinimumSystemVersion']
                    if target == 'macos' else None)
-        publish_release(repository, version, artifact, minimum)
+        publish_release(repository, version, artifact, minimum, commit)
         if target == 'macos':
             publish_website_version(version, host)
             check_download(repository, version, artifact.name)
