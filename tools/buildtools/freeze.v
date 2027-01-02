@@ -125,7 +125,7 @@ fn resolved_libraries(parts []FlagPart, cwd string) !map[string]string {
 		}
 		if found.len > 0 {
 			libraries['library:' + name] = found
-		} else if name !in ['System', 'c', 'm', 'pthread', 'objc', 'z', 'iconv', 'c++', 'resolv',
+		} else if name !in ['System', 'c', 'm', 'pthread', 'objc', 'z', 'compression', 'iconv', 'c++', 'resolv',
 			'dl'] {
 			return error('Cannot pin linker library: ${name}')
 		}

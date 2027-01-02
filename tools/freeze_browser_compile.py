@@ -22,7 +22,7 @@ OPTION_ARGUMENTS = {'-I', '-L', '-F', '-D', '-U', '-isystem', '-iquote', '-idira
                     '-isysroot', '--sysroot', '-include', '-imacros',
                     '-framework', '-weak_framework', '-arch',
                     '-target', '-stdlib', '-isystem-after'}
-SYSTEM_LIBRARIES = {'System', 'c', 'm', 'pthread', 'objc', 'z', 'iconv', 'c++',
+SYSTEM_LIBRARIES = {'System', 'c', 'm', 'pthread', 'objc', 'z', 'compression', 'iconv', 'c++',
                     'resolv', 'dl'}
 
 
