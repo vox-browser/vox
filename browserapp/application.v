@@ -11,6 +11,7 @@ struct App {
 mut:
 	filter_cleanup_timer ?&platform.Timer
 	portable_screenshot  PortableScreenshotState
+	bookmark_favicons    &BookmarkFaviconCache = unsafe { nil }
 	closed               bool
 }
 
@@ -45,4 +46,12 @@ fn (mut app App) close() {
 	}
 	app.filter_cleanup_timer = none
 	app.portable_screenshot = PortableScreenshotState{}
+	if app.bookmark_favicons != unsafe { nil } {
+		if scope := app.bookmark_favicons.scope {
+			scope.cancel()
+			scope.release()
+		}
+		app.bookmark_favicons.scope = none
+		app.bookmark_favicons.pending.clear()
+	}
 }

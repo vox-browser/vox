@@ -41,11 +41,14 @@ $if !vox_ui2 ? {
 				if icon < 0 { continue }
 				items := app.bookmarks.items
 				if index < items.len {
-					images[app.browser_bookmark_icon_path(items[index].url, icon)] = icon
+					path := app.browser_bookmark_icon_path(items[index].url, icon)
+					if path != '' { images[path] = icon }
 				}
 			}
 			for index, icon in chrome.tab_favicons {
-				if icon >= 0 { images[app.browser_tab_icon_path(index, chrome)] = icon }
+				if icon < 0 { continue }
+				path := app.browser_tab_icon_path(index, chrome)
+				if path != '' { images[path] = icon }
 			}
 			ui.on_key_event(browser_ui_key)
 			ui.install_embedded_wheel(browser_ui_scroll)

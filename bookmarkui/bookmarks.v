@@ -37,13 +37,14 @@ pub fn visible_count(state State) int {
 }
 
 fn bookmark_button(index int, item Item, frame ui.Rect) ui.Element {
+	icon := item.icon.trim_space()
 	return ui.Element{
-		...ui.button_with_image('bookmark-open:${index}', if item.icon == '' {
+		...ui.button_with_image('bookmark-open:${index}', if icon == '' {
 			// U+25CB is in the system font; U+25CE needed CoreText's fallback cascade.
 			'○ ${item.title}'
 		} else {
 			item.title
-		}, item.icon, frame,
+		}, icon, frame,
 			ui.BoxStyle{ bg: 0xe6e6e6, radius: 8, transparent: true }, ui.TextStyle{ size: 12, align: .left })
 		native_style:        true
 		button_image_size:   16
