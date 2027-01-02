@@ -84,3 +84,21 @@ fn test_text_shadows_and_uncached_requests_bypass_the_cache() {
 	assert portable_shadow_cache.len == 0
 	assert portable_shadow_cache_key(10, 10, cpuraster.ShadowCommand{ kind: 2 }) == none
 }
+
+fn test_exact_shadow_slots_hold_large_rasters_within_the_budget() {
+	portable_shadow_cache = []PortableShadowCacheSlot{}
+	size := 8 << 20
+	for number in 0 .. 10 {
+		// `index` in an array initializer is the element's own index.
+		portable_shadow_cache_store_exact([u8(number)], []u8{len: size, init: u8(number + 1)})
+		// Keep the first raster recent.
+		assert portable_shadow_cache_lookup([u8(0)], size) != none
+	}
+	assert portable_shadow_cache.len == portable_shadow_cache_budget_bytes / size
+	assert portable_shadow_cache_lookup([u8(1)], size) == none
+	newest := portable_shadow_cache_lookup([u8(9)], size) or { panic('missing') }
+	assert newest[0] == 10
+	portable_shadow_cache_store_exact([u8(99)], []u8{len: portable_shadow_cache_budget_bytes / 4 + 1})
+	assert portable_shadow_cache_lookup([u8(99)], portable_shadow_cache_budget_bytes / 4 + 1) == none
+	portable_shadow_cache = []PortableShadowCacheSlot{}
+}

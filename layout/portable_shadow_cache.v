@@ -102,7 +102,36 @@ fn portable_shadow_cache_lookup(key []u8, pixel_bytes int) ?[]u8 {
 	return none
 }
 
+// Windows replays every shadow of a page through this cache, including shadows
+// of large cards, and always uses a collector. Slots there own buffers of the
+// raster's size, and the least recently used ones leave to stay in the budget.
+const portable_shadow_cache_budget_bytes = 64 << 20
+
+fn portable_shadow_cache_store_exact(key []u8, pixels []u8) {
+	if pixels.len > portable_shadow_cache_budget_bytes / 4 { return }
+	mut total := pixels.len
+	for slot in portable_shadow_cache { total += slot.pixels.len }
+	for total > portable_shadow_cache_budget_bytes {
+		mut victim := 0
+		for index in 1 .. portable_shadow_cache.len {
+			if portable_shadow_cache[index].used < portable_shadow_cache[victim].used { victim = index }
+		}
+		total -= portable_shadow_cache[victim].pixels.len
+		portable_shadow_cache.delete(victim)
+	}
+	portable_shadow_cache_clock++
+	portable_shadow_cache << PortableShadowCacheSlot{
+		key:    key
+		pixels: pixels
+		used:   portable_shadow_cache_clock
+	}
+}
+
 fn portable_shadow_cache_store(key []u8, pixels []u8) {
+	$if windows {
+		portable_shadow_cache_store_exact(key, pixels)
+		return
+	}
 	if pixels.len > portable_shadow_cache_pixel_bytes || key.len > portable_shadow_cache_key_bytes {
 		return
 	}
