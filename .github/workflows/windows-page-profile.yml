@@ -14,6 +14,9 @@ on:
       title:
         description: Exact document title
         default: V — The V Programming Language
+      seconds:
+        description: How long to measure the page
+        default: '480'
 
 permissions:
   contents: read
@@ -42,6 +45,7 @@ jobs:
         env:
           PAGE_URL: ${{ inputs.url }}
           PAGE_TITLE: ${{ inputs.title }}
+          PAGE_SECONDS: ${{ inputs.seconds }}
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP")
@@ -57,7 +61,7 @@ jobs:
           export VOX_IDLE_FRAME_DIAGNOSTICS="$(cygpath -w "$logs/idle-frames.txt")"
           "$temp/guard.exe" 900000 6144 "$(cygpath -w "$logs/page.out")" \
             "$(cygpath -w "$logs/page.err")" "$(cygpath -w "$temp/page-memory.exe")" \
-            "$(cygpath -w "$vox")" "$(cygpath -w "$temp/profile")" "$PAGE_URL" "$PAGE_TITLE" &
+            "$(cygpath -w "$vox")" "$(cygpath -w "$temp/profile")" "$PAGE_URL" "$PAGE_TITLE" "$PAGE_SECONDS" &
           guard=$!
           for attempt in $(seq 600); do
             grep -q seconds=10 "$logs/page.out" 2>/dev/null && break

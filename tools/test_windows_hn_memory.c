@@ -16,12 +16,16 @@ static ULONGLONG cpu_milliseconds(HANDLE process) {
 /* An animated page also shows whether per-frame allocations are collected:
  * pass its address and exact document title. */
 int wmain(int argc, wchar_t **argv) {
-  if (argc < 3 || argc > 5) {
-    fputs("usage: hn-memory.exe BROWSER NEW_PROFILE_DIR [LOCAL_HTML_OR_URL [TITLE]]\n", stderr);
+  if (argc < 3 || argc > 6) {
+    fputs("usage: hn-memory.exe BROWSER NEW_PROFILE_DIR [LOCAL_HTML_OR_URL [TITLE [SECONDS]]]\n", stderr);
     return 2;
   }
   wchar_t const *page = argc > 3 ? argv[3] : L"https://news.ycombinator.com/";
   wchar_t const *expected = argc > 4 ? argv[4] : L"Hacker News";
+  /* A longer run shows whether memory levels off; it reports growth past the
+   * one-minute limit instead of stopping there. */
+  int const duration = argc > 5 ? _wtoi(argv[5]) : 60;
+  if (duration <= 0) return 2;
   if (!CreateDirectoryW(argv[2], NULL) ||
       !SetEnvironmentVariableW(L"VOX_PROFILE_DIR", argv[2])) return 2;
   if (!wcsstr(page, L"://")) {
@@ -49,7 +53,7 @@ int wmain(int argc, wchar_t **argv) {
   HANDLE process = child.hProcess;
   int result = 1;
   if (!wait_title_matching(process, expected, 1)) goto done;
-  for (int seconds = 0; seconds <= 60; seconds += 10) {
+  for (int seconds = 0; seconds <= duration; seconds += 10) {
     if (seconds && WaitForSingleObject(process, 10000) != WAIT_TIMEOUT) goto done;
     PROCESS_MEMORY_COUNTERS_EX memory = {0};
     wchar_t title[512];
@@ -61,7 +65,7 @@ int wmain(int argc, wchar_t **argv) {
            browser_pid, seconds, memory.WorkingSetSize, memory.PrivateUsage,
            memory.PeakWorkingSetSize, cpu_milliseconds(process));
     fflush(stdout);
-    if (memory.PrivateUsage >= 1024ULL * 1024 * 1024) goto done;
+    if (argc <= 5 && memory.PrivateUsage >= 1024ULL * 1024 * 1024) goto done;
   }
   DWORD code;
   if (PostMessageW(browser_window, WM_CLOSE, 0, 0) &&
