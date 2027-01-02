@@ -34,6 +34,7 @@ fn end_browser_frame(ctx &gg.Context) {
 	}
 	ctx.end()
 	$if linux { C.sapp_request_present() }
+	$if windows && sokol_d3d11 ? { C.vox_hold_d3d11_frame(0) }
 	$if vox_gg_svg ? {
 		if portable_svg_gpu_enabled {
 			mut state := unsafe { portable_svg_gpu }

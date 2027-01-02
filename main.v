@@ -7995,6 +7995,12 @@ fn (mut app BrowserApp) draw() {
 	app.scroll_profile_prepared()
 	preparation_instructions.finish()
 	processmetrics.instruction_checkpoint('frame_prepared')
+	$if windows && sokol_d3d11 ? {
+		if app.portable_frame_is_unchanged(window) {
+			app.start_pending_navigation()
+			return
+		}
+	}
 	replay_instructions := processmetrics.begin_instruction_stage('native_document_replay')
 	context_instructions := processmetrics.begin_instruction_stage('native_frame_context')
 	site_svg_cache_previous := app.begin_site_svg_path_cache()

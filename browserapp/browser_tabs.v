@@ -336,6 +336,8 @@ fn (mut app BrowserApp) draw_browser_tabs() {
 	stage := processmetrics.begin_instruction_stage('browser_tab_frame')
 	defer { stage.finish() }
 	app.start_process_tabs()
+	// Keep the displayed image until end_browser_frame submits another one.
+	$if windows && sokol_d3d11 ? { C.vox_hold_d3d11_frame(1) }
 	$if macos {
 		if app.ctx != unsafe { nil } && app.ctx.native_rendering
 			&& C.vox_browser_has_paint_context() == 0 {

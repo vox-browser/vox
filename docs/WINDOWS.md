@@ -37,6 +37,13 @@ that is neither packaged nor a Windows system library fails the package.
 `--headless-smoke` must pass from the extracted ZIP with only the Windows
 system directories on `PATH` before the ZIP is attached to the tag's release.
 A manual dispatch rebuilds an existing tag; it publishes only when requested.
+To check a pushed commit before tagging it, dispatch with `source_ref`; that
+run builds, packages and smoke-tests the commit but never publishes:
+
+```sh
+gh workflow run windows-release-package.yml -f source_ref="$(git rev-parse HEAD)"
+```
+
 Tags only run the workflow if their commit contains it.
 
 ## Checkout limitation
@@ -239,6 +246,28 @@ The live site failed certificate verification in this VM. The earlier
 collector-free build also stayed below 1 GiB during its one-minute
 offline sample and failed the clean-close check. These diagnostics do
 not reproduce the reported 7 GB or establish a live-site reduction.
+
+### Idle frames and the RAM label
+
+Sokol calls the Windows frame function at every display refresh. With Direct3D
+11, Vox still services timers, scripts and resources there, but replays the
+page only after a frame request, input, a document paint, a scroll or size
+change, or while a CSS animation runs. Other frames keep the displayed image:
+`Present` runs with `DXGI_PRESENT_TEST`, and the loop waits for input for up to
+8 ms instead of a vertical blank. A repaint at least every 500 ms bounds stale
+portable chrome. The tab loading icon steps every 80 ms because each step
+replays the page.
+
+Set `VOX_DISABLE_IDLE_FRAME_SKIP=1` to replay every frame for comparison, and
+`VOX_IDLE_FRAME_DIAGNOSTICS=1` to log drawn and skipped frames once per second.
+The status bar's RAM label shows the process working set.
+
+`hn-memory.exe` accepts another page and its exact document title, and reports
+CPU time with each memory sample:
+
+```sh
+hn-memory.exe C:/tests/Vox.exe C:/tests/new-profile https://vlang.io/ "V — The V Programming Language"
+```
 
 ### Platform limitations
 

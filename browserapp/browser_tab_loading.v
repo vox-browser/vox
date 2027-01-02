@@ -4,6 +4,11 @@ import browserui
 import platform
 import ui
 
+// The native chrome refreshes only the animated icon. The portable renderer
+// replays the whole page for each step, so it turns the icon as fast in fewer.
+const tab_loading_icon_frames = 60
+const tab_loading_step_frames = $if vox_ui2 ? { 1 } $else { 5 }
+
 fn (app &BrowserApp) browser_document_loading() bool {
 	if pending := app.pending_navigation {
 		if pending.generation == app.navigation_generation { return true }
@@ -75,7 +80,7 @@ fn (mut app BrowserApp) sync_browser_tab_loading_animation(chrome BrowserChromeS
 	mut state := app.browser_ui()
 	if state.tab_loading_timer == unsafe { nil } {
 		owner := voidptr(&app)
-		state.tab_loading_timer = platform.Timer.create_repeating(16, fn [owner] () {
+		state.tab_loading_timer = platform.Timer.create_repeating(16 * tab_loading_step_frames, fn [owner] () {
 			mut app := unsafe { &BrowserApp(owner) }
 			app.animate_browser_tab_loading()
 		})
@@ -98,7 +103,7 @@ fn (mut app BrowserApp) animate_browser_tab_loading() {
 		}
 	}
 	mut state := app.browser_ui()
-	state.tab_loading_frame = (state.tab_loading_frame + 1) % 60
+	state.tab_loading_frame = (state.tab_loading_frame + tab_loading_step_frames) % tab_loading_icon_frames
 	$if vox_ui2 ? {
 		// Reconcile load completion normally, then refresh only the animated icons.
 		// The address editor, tab actions and document pixels stay untouched.

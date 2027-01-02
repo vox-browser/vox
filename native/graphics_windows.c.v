@@ -7,6 +7,8 @@ import sokol.gfx
 $if windows && sokol_d3d11 ? {
 	#flag windows -include @VMODROOT/native/include/native_browser_windows_graphics.h
 
+	fn C.vox_hold_d3d11_frame(i32)
+
 	const windows_browser_vertex_shader = r'
 cbuffer vs_params : register(b0) { float4 columns[8]; };
 struct Input {

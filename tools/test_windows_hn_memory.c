@@ -5,14 +5,26 @@
 #undef wmain
 #include <psapi.h>
 
+static ULONGLONG cpu_milliseconds(HANDLE process) {
+  FILETIME created, exited, kernel, user;
+  if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
+  ULARGE_INTEGER k = {{kernel.dwLowDateTime, kernel.dwHighDateTime}};
+  ULARGE_INTEGER u = {{user.dwLowDateTime, user.dwHighDateTime}};
+  return (k.QuadPart + u.QuadPart) / 10000;
+}
+
+/* An animated page also shows whether per-frame allocations are collected:
+ * pass its address and exact document title. */
 int wmain(int argc, wchar_t **argv) {
-  if (argc != 3 && argc != 4) {
-    fputs("usage: hn-memory.exe BROWSER NEW_PROFILE_DIR [LOCAL_HN_HTML]\n", stderr);
+  if (argc < 3 || argc > 5) {
+    fputs("usage: hn-memory.exe BROWSER NEW_PROFILE_DIR [LOCAL_HTML_OR_URL [TITLE]]\n", stderr);
     return 2;
   }
+  wchar_t const *page = argc > 3 ? argv[3] : L"https://news.ycombinator.com/";
+  wchar_t const *expected = argc > 4 ? argv[4] : L"Hacker News";
   if (!CreateDirectoryW(argv[2], NULL) ||
       !SetEnvironmentVariableW(L"VOX_PROFILE_DIR", argv[2])) return 2;
-  if (argc == 4) {
+  if (!wcsstr(page, L"://")) {
     wchar_t settings[32768];
     char const json[] = "{\"allow_any_site\":true}";
     if (swprintf(settings, 32768, L"%ls\\settings.json", argv[2]) < 0 ||
@@ -20,7 +32,7 @@ int wmain(int argc, wchar_t **argv) {
   }
   wchar_t command[32768];
   if (swprintf(command, 32768, L"\"%ls\" --enable-javascript \"%ls\"", argv[1],
-               argc == 4 ? argv[3] : L"https://news.ycombinator.com/") < 0)
+               page) < 0)
     return 2;
   STARTUPINFOW startup = {0};
   startup.cb = sizeof startup;
@@ -31,18 +43,18 @@ int wmain(int argc, wchar_t **argv) {
   browser_pid = child.dwProcessId;
   HANDLE process = child.hProcess;
   int result = 1;
-  if (!wait_title_matching(process, L"Hacker News", 1)) goto done;
+  if (!wait_title_matching(process, expected, 1)) goto done;
   for (int seconds = 0; seconds <= 60; seconds += 10) {
     if (seconds && WaitForSingleObject(process, 10000) != WAIT_TIMEOUT) goto done;
     PROCESS_MEMORY_COUNTERS_EX memory = {0};
     wchar_t title[512];
     if (!GetWindowTextW(browser_window, title, 512) ||
-        !document_title_matches(title, L"Hacker News", 1) ||
+        !document_title_matches(title, expected, 1) ||
         !GetProcessMemoryInfo(process, (PROCESS_MEMORY_COUNTERS *)&memory,
                               sizeof memory)) goto done;
-    printf("HN pid=%lu seconds=%d working_set=%zu private_bytes=%zu peak_working_set=%zu\n",
+    printf("pid=%lu seconds=%d working_set=%zu private_bytes=%zu peak_working_set=%zu cpu_ms=%llu\n",
            browser_pid, seconds, memory.WorkingSetSize, memory.PrivateUsage,
-           memory.PeakWorkingSetSize);
+           memory.PeakWorkingSetSize, cpu_milliseconds(process));
     fflush(stdout);
     if (memory.PrivateUsage >= 1024ULL * 1024 * 1024) goto done;
   }
@@ -54,7 +66,7 @@ done:
   if (result) {
     DWORD exit_code = 0;
     GetExitCodeProcess(process, &exit_code);
-    fprintf(stderr, "HN memory check failed, child exit=%lu\n", exit_code);
+    fprintf(stderr, "memory check failed, child exit=%lu\n", exit_code);
     if (exit_code == STILL_ACTIVE) TerminateProcess(process, 1);
   }
   CloseHandle(process);

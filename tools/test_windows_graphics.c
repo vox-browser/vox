@@ -53,6 +53,18 @@ static void test_driver(D3D_DRIVER_TYPE driver) {
     assert(pixel[1] >= 127 && pixel[1] <= 129);
     assert(pixel[2] >= 63 && pixel[2] <= 65 && pixel[3] == 255);
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)readback, 0);
+    // A held frame keeps the displayed image: nothing reaches the swap chain.
+    UINT before = 0, after = 0;
+    assert(SUCCEEDED(IDXGISwapChain_Present(swap_chain, 0, 0)));
+    assert(SUCCEEDED(IDXGISwapChain_GetLastPresentCount(swap_chain, &before)));
+    vox_hold_d3d11_frame(1);
+    assert(SUCCEEDED(IDXGISwapChain_Present(swap_chain, 1, 0)));
+    assert(SUCCEEDED(IDXGISwapChain_GetLastPresentCount(swap_chain, &after)));
+    assert(after == before);
+    vox_hold_d3d11_frame(0);
+    assert(SUCCEEDED(IDXGISwapChain_Present(swap_chain, 0, 0)));
+    assert(SUCCEEDED(IDXGISwapChain_GetLastPresentCount(swap_chain, &after)));
+    assert(after == before + 1);
     ID3D11Texture2D_Release(readback);
     ID3D11RenderTargetView_Release(view);
     ID3D11Texture2D_Release(buffer);
