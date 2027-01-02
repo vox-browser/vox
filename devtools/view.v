@@ -341,24 +341,104 @@ fn (tools &DevTools) console_panel(l PaneLayout) []ui.Element {
 	]
 }
 
+struct MonoMetrics {
+	style       ui.TextStyle
+	label_inset f64
+	space_width f64
+}
+
+struct SegmentBox {
+	x     f64
+	width f64
+}
+
+struct RowLayout {
+	boxes []SegmentBox
+	width f64
+}
+
+fn mono_metrics() MonoMetrics {
+	style := mono_style(color_text)
+	one := ui.measure_text_width('n', style)
+	two := ui.measure_text_width('nn', style)
+	inset := math.max(0.0, math.min(2 * one - two, style.size))
+	space := math.max(0.0, ui.measure_text_width('n n', style) - two)
+	return MonoMetrics{
+		style:       style
+		label_inset: inset
+		space_width: space
+	}
+}
+
+// segment_advance returns the glyph advance for `text` without label inset,
+// counting leading and trailing spaces explicitly across backends.
+fn (m MonoMetrics) segment_advance(text string) f64 {
+	if text.len == 0 {
+		return 0
+	}
+	core := text.trim(' ')
+	if core.len == 0 {
+		return m.space_width * f64(text.len)
+	}
+	lead := text.len - text.trim_left(' ').len
+	trail := text.len - text.trim_right(' ').len
+	return math.max(0.0, ui.measure_text_width(core, m.style) - m.label_inset) +
+		m.space_width * f64(lead + trail)
+}
+
+fn (m MonoMetrics) segment_label_width(text string, advance f64) f64 {
+	measured := ui.measure_text_width(text, m.style)
+	return math.ceil(math.max(measured, advance + m.label_inset)) + 4
+}
+
+fn (m MonoMetrics) layout_row(row Row) RowLayout {
+	mut boxes := []SegmentBox{cap: row.segments.len}
+	mut x := row_text_x(row)
+	mut right := x
+	for segment in row.segments {
+		advance := m.segment_advance(segment.text)
+		seg_width := m.segment_label_width(segment.text, advance)
+		boxes << SegmentBox{
+			x:     x
+			width: seg_width
+		}
+		if x + seg_width > right {
+			right = x + seg_width
+		}
+		x += advance
+	}
+	return RowLayout{
+		boxes: boxes
+		width: math.max(x, right) + 24
+	}
+}
+
 fn row_text_x(row Row) f64 {
 	return tree_padding + f64(row.depth) * indent_width + expander_width
 }
 
+fn row_content_width(row Row) f64 {
+	return mono_metrics().layout_row(row).width
+}
+
 fn (tools &DevTools) tree(l PaneLayout) ui.Element {
+	metrics := mono_metrics()
+	mut layouts := []RowLayout{len: tools.rows.len}
 	mut content_width := l.tree_width
-	for row in tools.rows {
+	for index, row in tools.rows {
 		if row.kind != .editor {
-			content_width = math.max(content_width, row_text_x(row) + f64(row.columns()) * char_width + 24)
+			row_layout := metrics.layout_row(row)
+			layouts[index] = row_layout
+			content_width = math.max(content_width, row_layout.width)
 		}
 	}
 	mut children := []ui.Element{cap: tools.rows.len}
 	mut top := tree_padding
-	for row in tools.rows {
+	for index, row in tools.rows {
 		children << if row.kind == .editor {
 			tools.editor_row(row, top, l)
 		} else {
-			tools.row_element(row, top, content_width)
+			tools.row_element(row, top, content_width, layouts[index])
 		}
 		top += tools.row_extent(row)
 	}
@@ -396,7 +476,7 @@ fn expander(row Row, x f64) ui.Element {
 	}
 }
 
-fn (tools &DevTools) row_element(row Row, top f64, width f64) ui.Element {
+fn (tools &DevTools) row_element(row Row, top f64, width f64, row_layout RowLayout) ui.Element {
 	x := tree_padding + f64(row.depth) * indent_width
 	selected := row.node == tools.selected && row.kind != .close_tag
 	hovered := row.node == tools.hovered
@@ -405,13 +485,11 @@ fn (tools &DevTools) row_element(row Row, top f64, width f64) ui.Element {
 	if row.expandable {
 		children << expander(row, x)
 	}
-	mut column := 0
 	mut text := ''
 	for index, segment in row.segments {
-		count := segment.text.runes().len
-		children << ui.label('${row.key()}-${index}', segment.text, ui.rect(row_text_x(row) +
-			f64(column) * char_width, 0, f64(count + 1) * char_width, row_height), mono_style(segment.color))
-		column += count
+		box := row_layout.boxes[index]
+		children << ui.label('${row.key()}-${index}', segment.text, ui.rect(box.x, 0, box.width,
+			row_height), mono_style(segment.color))
 		text += segment.text
 	}
 	return ui.Element{

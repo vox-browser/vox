@@ -16,8 +16,6 @@ const void_elements = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input
 
 // Longest text node shown on its parent's row, as Chrome does for <title>.
 const inline_text_limit = 80
-const max_text_chars = 200
-const max_value_chars = 120
 
 pub struct Segment {
 pub:
@@ -25,17 +23,13 @@ pub:
 	color u32
 }
 
-// shorten collapses whitespace runs, trims the ends and limits text to
-// `limit` characters.
-pub fn shorten(text string, limit int) string {
-	return collapse(text.trim_space(), limit)
-}
-
-fn collapse(text string, limit int) string {
+// collapse_whitespace replaces whitespace runs with single spaces so tree
+// rows stay on one line without dropping text.
+pub fn collapse_whitespace(text string) string {
 	mut builder := strings.new_builder(text.len)
 	mut space := false
 	for r in text.runes() {
-		if r in [` `, `\n`, `\t`, `\r`, `\f`] {
+		if r in [` `, `\n`, `\t`, `\r`, `\f`, `\v`] {
 			space = true
 			continue
 		}
@@ -48,7 +42,13 @@ fn collapse(text string, limit int) string {
 	if space {
 		builder.write_rune(` `)
 	}
-	collapsed := builder.str()
+	return builder.str()
+}
+
+// shorten collapses whitespace runs, trims the ends and limits text to
+// `limit` characters.
+pub fn shorten(text string, limit int) string {
+	collapsed := collapse_whitespace(text.trim_space())
 	runes := collapsed.runes()
 	if runes.len <= limit {
 		return collapsed
@@ -102,7 +102,7 @@ pub fn open_tag_segments(element &dom.Element) []Segment {
 		segments << Segment{' ' + attribute.name, color_attribute_name}
 		if attribute.value != '' || attribute.name !in ['hidden', 'disabled', 'checked', 'selected',
 			'async', 'defer', 'autofocus', 'readonly', 'required', 'multiple', 'open'] {
-			segments << Segment{'="' + shorten(attribute.value, max_value_chars) + '"', color_attribute_value}
+			segments << Segment{'="' + collapse_whitespace(attribute.value.trim_space()) + '"', color_attribute_value}
 		}
 	}
 	segments << Segment{'>', color_tag}
@@ -115,12 +115,12 @@ pub fn close_tag_segment(element &dom.Element) Segment {
 
 pub fn text_segment(node &dom.Node) Segment {
 	text := node.text_content() or { '' }
-	return Segment{'"' + shorten(text, max_text_chars) + '"', color_text}
+	return Segment{'"' + collapse_whitespace(text.trim_space()) + '"', color_text}
 }
 
 pub fn comment_segment(node &dom.Node) Segment {
 	data := node.node_value() or { '' }
-	return Segment{'<!--' + collapse(data, max_text_chars) + '-->', color_comment}
+	return Segment{'<!--' + collapse_whitespace(data) + '-->', color_comment}
 }
 
 pub fn doctype_segment(node &dom.Node) Segment {

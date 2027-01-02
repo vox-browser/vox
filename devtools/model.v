@@ -305,7 +305,7 @@ fn (mut tools DevTools) append_rows(node &dom.Node, depth int) {
 		}
 		if text := inline_text(children) {
 			tools.nodes[node_id(text)] = text
-			segments << Segment{shorten(text.text_content() or { '' }, inline_text_limit), color_text}
+			segments << Segment{collapse_whitespace((text.text_content() or { '' }).trim_space()), color_text}
 			segments << close_tag_segment(element)
 			tools.rows << Row{
 				node:     id
